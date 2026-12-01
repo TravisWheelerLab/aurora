@@ -206,11 +206,20 @@ impl AlignmentFormat for BPAFFormat {
                 let t_start = al.target_start;
                 let t_end = al.target_end;
 
+                let full_q_length = query_lengths.get(&al.query_id).copied().unwrap();
+
+                // If it goes past end, this is a repeat element,
+                let (request_q_start, request_q_end) = if q_end > full_q_length {
+                    (1, full_q_length)
+                } else {
+                    (q_start, q_end)
+                };
+
                 al.sequence.target_seq = target_sequences
                     .find(target_id, t_start, t_end)
                     .ok_or(anyhow!("Unable to find needed target sequence!"))?;
                 al.sequence.query_seq = query_sequences
-                    .find(al.query_id, q_start, q_end)
+                    .find(al.query_id, request_q_start, request_q_end)
                     .ok_or(anyhow!("Unable to find needed query sequence!"))?;
             }
         }

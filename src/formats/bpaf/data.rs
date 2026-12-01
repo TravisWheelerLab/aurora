@@ -52,6 +52,7 @@ pub struct BPAFRecord {
     pub divergence: Option<u16>,
     pub bit_score: Option<f32>,
     pub cigar: Cigar,
+    pub query_wraparound: bool,
 }
 
 impl Display for BPAFRecord {

@@ -154,9 +154,7 @@ fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
         return Err(BPAFError::InvalidRecordFlags);
     }
 
-    if (flags & bpaf_record_flags::RESERVED) != 0 {
-        return Err(BPAFError::InvalidRecordFlags);
-    }
+    let query_wraparound = (flags & bpaf_record_flags::RESERVED) != 0;
 
     let score = ((flags & bpaf_record_flags::HAS_SCORE) != 0)
         .then(|| read_le_from_array!(data, &mut byte_offset, f32))
@@ -225,6 +223,7 @@ fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
         divergence,
         bit_score,
         cigar,
+        query_wraparound,
     })
 }
 
