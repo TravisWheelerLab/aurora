@@ -13,6 +13,7 @@ use std::io::{self, SeekFrom};
 use std::slice;
 
 #[allow(unused)]
+#[derive(Debug)]
 struct ULEBEntry {
     size: u64,
     data: Vec<u8>,
@@ -420,6 +421,7 @@ impl<R: SeekableReader> BPAFReader<R> {
         (self.header.flags & bpaf_feature_flags::INCLUDES_SEQUENCES != 0).then(|| {
             self.read_table(3)
                 .enumerate()
+                .filter(|(_, r)| r.as_ref().map_or(true, |v| v.size > 0))
                 .map(|(i, r)| r.map(|v| parse_sequence_record(i, v)).flatten())
         })
     }
@@ -430,6 +432,7 @@ impl<R: SeekableReader> BPAFReader<R> {
         (self.header.flags & bpaf_feature_flags::INCLUDES_SEQUENCES != 0).then(|| {
             self.read_table(4)
                 .enumerate()
+                .filter(|(_, r)| r.as_ref().map_or(true, |v| v.size > 0))
                 .map(|(i, r)| r.map(|v| parse_sequence_record(i, v)).flatten())
         })
     }

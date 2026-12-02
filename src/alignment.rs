@@ -88,6 +88,7 @@ pub struct Alignment {
     pub id: usize,
     pub query_id: usize,
     pub substitution_matrix_id: usize,
+    pub wrap_on_query: bool,
 }
 
 struct AlignmentIterator<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> {
@@ -287,6 +288,7 @@ impl Alignment {
             id: 0,
             query_id: 0,
             substitution_matrix_id: 0,
+            wrap_on_query: false,
         }
     }
 

@@ -15,7 +15,7 @@ fn map_entry_id(
     new_map: &VecMap<String>,
     old_map: &Vec<String>,
     value: Result<SequenceEntry, BPAFError>,
-) -> Result<SequenceEntry, anyhow::Error> {
+) -> Result<Option<SequenceEntry>, anyhow::Error> {
     let unwrapped_value = value?;
     let seq_name = old_map.get(unwrapped_value.sequence_id).with_context(|| {
         format!(
@@ -23,14 +23,16 @@ fn map_entry_id(
             unwrapped_value.sequence_id
         )
     })?;
-    let new_seq_id = new_map
-        .key(seq_name)
-        .with_context(|| format!("Can't find sequence '{}' in provided sequences!", seq_name))?;
+    let new_seq_id = new_map.key(seq_name);
 
-    Ok(SequenceEntry {
-        sequence_id: new_seq_id,
-        sequence: unwrapped_value.sequence,
-    })
+    if let Some(new_id) = new_seq_id {
+        Ok(Some(SequenceEntry {
+            sequence_id: new_id,
+            sequence: unwrapped_value.sequence,
+        }))
+    } else {
+        Ok(None)
+    }
 }
 
 impl AlignmentFormat for BPAFFormat {
@@ -135,6 +137,7 @@ impl AlignmentFormat for BPAFFormat {
                 // Set later...
                 id: 0,
                 substitution_matrix_id: matrix_id,
+                wrap_on_query: record.query_wraparound,
             });
             target_group.target_start = target_group.target_start.min(target_start);
             target_group.target_end = target_group.target_end.max(target_end);
@@ -143,19 +146,21 @@ impl AlignmentFormat for BPAFFormat {
         let mut query_lengths: HashMap<usize, usize> = HashMap::new();
 
         let mut query_store = match reader.read_query_sequences() {
-            Some(iter) => Result::<SequenceStore, anyhow::Error>::from_iter(iter.map(|r| {
-                let r_new = map_entry_id(&queries_new, &queries_old, r);
-                if let Ok(v) = r_new.as_ref() {
-                    query_lengths.insert(v.sequence_id, v.sequence.len());
-                }
-                r_new
-            }))?,
+            Some(iter) => {
+                Result::<SequenceStore, anyhow::Error>::from_iter(iter.filter_map(|r| {
+                    let r_new = map_entry_id(&queries_new, &queries_old, r);
+                    if let Ok(Some(v)) = r_new.as_ref() {
+                        query_lengths.insert(v.sequence_id, v.sequence.len());
+                    }
+                    r_new.transpose()
+                }))?
+            }
             None => SequenceStore::new(),
         };
 
         let mut target_store = match reader.read_target_sequences() {
             Some(iter) => Result::<SequenceStore, anyhow::Error>::from_iter(
-                iter.map(|v| map_entry_id(&targets_new, &targets_old, v)),
+                iter.filter_map(|v| map_entry_id(&targets_new, &targets_old, v).transpose()),
             )?,
             None => SequenceStore::new(),
         };
@@ -176,9 +181,14 @@ impl AlignmentFormat for BPAFFormat {
                 )?;
             }
             None => {
-                if target_store.sequence_count() == 0 || query_store.sequence_count() == 0 {
+                if target_store.sequence_count() == 0 {
                     return Err(anyhow!(
-                        "BPAF contains no sequences, please provide a fasta file!"
+                        "BPAF contains no target sequences, please provide a fasta file!"
+                    ));
+                }
+                if query_store.sequence_count() == 0 {
+                    return Err(anyhow!(
+                        "BPAF contains no query sequences, please provide a fasta file!"
                     ));
                 }
             }
@@ -209,18 +219,36 @@ impl AlignmentFormat for BPAFFormat {
                 let full_q_length = query_lengths.get(&al.query_id).copied().unwrap();
 
                 // If it goes past end, this is a repeat element,
-                let (request_q_start, request_q_end) = if q_end > full_q_length {
+                let (request_q_start, request_q_end) = if al.wrap_on_query && q_end > full_q_length
+                {
                     (1, full_q_length)
                 } else {
                     (q_start, q_end)
                 };
 
-                al.sequence.target_seq = target_sequences
-                    .find(target_id, t_start, t_end)
-                    .ok_or(anyhow!("Unable to find needed target sequence!"))?;
+                al.sequence.target_seq =
+                    target_sequences
+                        .find(target_id, t_start, t_end)
+                        .ok_or(anyhow!(
+                    "Unable to find needed target sequence! (name: {}, id: {}, start: {}, end: {})",
+                    targets_new
+                        .get_optional(target_id)
+                        .map_or("Unknown".to_string(), |v| format!("'{}'", v)),
+                    target_id,
+                    t_start,
+                    t_end
+                ))?;
                 al.sequence.query_seq = query_sequences
                     .find(al.query_id, request_q_start, request_q_end)
-                    .ok_or(anyhow!("Unable to find needed query sequence!"))?;
+                    .ok_or(anyhow!(
+                        "Unable to find needed query sequence! (name: {}, id: {}, start: {}, end: {})",
+                        queries_new
+                            .get_optional(al.query_id)
+                            .map_or("Unknown".to_string(), |v| format!("'{}'", v)),
+                        al.query_id,
+                        request_q_start,
+                        request_q_end
+                    ))?;
             }
         }
 

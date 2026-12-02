@@ -212,6 +212,7 @@ impl AlignmentFormat for CAFFormat {
                 id: 0, // We fix this later, we don't know if these are sorted yet...
                 query_id,
                 substitution_matrix_id,
+                wrap_on_query: false,
             });
 
             Ok(())
