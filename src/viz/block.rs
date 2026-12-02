@@ -122,7 +122,7 @@ impl BlockGroup {
             .map(|a| {
                 let to_left = if matches!(a.strand, Strand::Reverse) {
                     if let Some(&query_length) = query_lengths.get(&a.query_id) {
-                        query_length - a.query_start
+                        query_length.saturating_sub(a.query_start)
                     } else {
                         0
                     }
@@ -141,7 +141,7 @@ impl BlockGroup {
                     a.query_end
                 } else {
                     if let Some(&query_length) = query_lengths.get(&a.query_id) {
-                        query_length - a.query_end
+                        query_length.saturating_sub(a.query_end)
                     } else {
                         0
                     }

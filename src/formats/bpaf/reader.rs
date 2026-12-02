@@ -1,57 +1,19 @@
+use super::data::{
+    bpaf_feature_flags, bpaf_record_flags, BPAFError, BPAFFooter, BPAFHeader, BPAFRecord,
+};
+use super::utils::read_le_from_array;
+use crate::formats::bpaf::sequence_extension;
 use crate::{
-    alignment::{Alignment, AlignmentSequence, Strand, TargetGroup},
-    alphabet::NUCLEOTIDE_ALPHABET_UTF8,
-    formats::{fasta, AlignmentFormat, FormatCheck, SeekableReader},
+    alignment::Strand,
+    formats::SeekableReader,
     sequence_store::SequenceStore,
     uleb::{self, Cigar, CigarIterator, CigarSegment},
-    util::VecMap,
 };
-use anyhow::{anyhow, Context};
-use std::{collections::HashMap, f32, fmt::Display, slice, sync::Arc};
-use std::{
-    io::{self, SeekFrom},
-    string::FromUtf8Error,
-};
-use thiserror::Error;
+use std::io::{self, SeekFrom};
+use std::slice;
 
-#[derive(Error, Debug)]
-pub enum BPAFError {
-    #[error("io error while reading file.")]
-    IOError(#[from] io::Error),
-    #[error("file of size {0} is too small to be a valid BPAF")]
-    FileToSmall(u64),
-    #[error("invalid BPAF header {0:?}")]
-    InvalidHeader(BPAFHeader),
-    #[error("unsupported BPAF header {0:?}")]
-    UnsupportedHeader(BPAFHeader),
-    #[error("invalid BPAF footer {0:?}")]
-    InvalidFooter(BPAFFooter),
-    #[error("unable to decode invalid integer.")]
-    InvalidULEB(u64),
-    #[error("invalid field, expected size: {0}, actual size: {1}")]
-    InvalidField(u64, u64),
-    #[error("Reserved bits were set for a record.")]
-    InvalidRecordFlags,
-    #[error("invalid cigar string, expected length is {0}, but computed length is {1}")]
-    InvalidCigar(u64, u64),
-    #[error("failed to decode string entry due to: {0}")]
-    UTF8Error(#[from] FromUtf8Error),
-}
-
-#[derive(Debug)]
-pub struct BPAFHeader {
-    pub magic: [u8; 5],
-    pub version: u8,
-    pub flags: u8,
-}
-
-#[derive(Debug)]
-pub struct BPAFFooter {
-    pub table_offset: u64,
-    pub magic: [u8; 5],
-    pub footer_offset: u64,
-}
 #[allow(unused)]
+#[derive(Debug)]
 struct ULEBEntry {
     size: u64,
     data: Vec<u8>,
@@ -152,91 +114,6 @@ impl<R: SeekableReader> Iterator for ULEBEntryIterator<'_, R> {
     }
 }
 
-mod bpaf_record_flags {
-    pub const ORIENT_C: u8 = 0x01;
-    pub const HAS_SCORE: u8 = 0x02;
-    pub const HAS_EVAL: u8 = 0x04;
-    pub const HAS_DIV: u8 = 0x08;
-    pub const HAS_BITSCORE: u8 = 0x10;
-    /// Bits 5-7; must be zero in version 0.
-    pub const RESERVED: u8 = 0xE0;
-}
-
-mod bpaf_feature_flags {
-    pub const INCLUDES_SEQUENCES: u8 = 0x01;
-    // TODO: Possible proposal later...
-    //pub const INCLUDES_MATRICIES: u8 = 0x02;
-}
-
-#[allow(unused)]
-#[derive(Debug)]
-pub struct BPAFRecord {
-    pub query_id: u64,
-    pub target_id: u64,
-    pub query_start: u64,
-    pub query_length: u64,
-    pub target_start: u64,
-    pub target_length: u64,
-    pub matrix_id: u64,
-    pub strand: Strand,
-    pub score: Option<f32>,
-    pub e_value: Option<f64>,
-    pub divergence: Option<u16>,
-    pub bit_score: Option<f32>,
-    pub cigar: Cigar,
-}
-
-impl Display for BPAFRecord {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{},{},{},{},{},{},{},{},{},{},{},{}",
-            self.query_id,
-            self.target_id,
-            self.query_start,
-            self.query_length,
-            self.target_start,
-            self.target_length,
-            self.matrix_id,
-            self.strand.to_string(),
-            self.score.map(|v| v.to_string()).unwrap_or("".to_string()),
-            self.e_value
-                .map(|v| v.to_string())
-                .unwrap_or("".to_string()),
-            self.divergence
-                .map(|v| v.to_string())
-                .unwrap_or("".to_string()),
-            self.bit_score
-                .map(|v| v.to_string())
-                .unwrap_or("".to_string()),
-        )
-    }
-}
-
-macro_rules! read_le_from_array {
-    ($array:ident, $offset:ident, $int_type:ty) => {
-        || -> Result<$int_type, BPAFError> {
-            const SIZE: usize = size_of::<$int_type>();
-            let end = $offset + SIZE;
-            let arr_bytes: [u8; SIZE] = $array[$offset..end]
-                .try_into()
-                .map_err(|_e| BPAFError::InvalidField($array.len() as u64, end as u64))?;
-            $offset += SIZE;
-            Ok(<$int_type>::from_le_bytes(arr_bytes))
-        }()
-    };
-    ($array:ident, $offset:expr, $int_type:ty) => {
-        || -> Result<$int_type, BPAFError> {
-            const SIZE: usize = size_of::<$int_type>();
-            let end = $offset + SIZE;
-            let arr_bytes: [u8; SIZE] = $array[$offset..end]
-                .try_into()
-                .map_err(|_e| BPAFError::InvalidField($array.len() as u64, end as u64))?;
-            Ok(<$int_type>::from_le_bytes(arr_bytes))
-        }()
-    };
-}
-
 fn parse_ulebs<const NUM: usize>(
     data: &mut impl Iterator<Item = u8>,
 ) -> Result<([u64; NUM], usize), BPAFError> {
@@ -263,7 +140,7 @@ fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
         mut byte_offset,
     ) = parse_ulebs(&mut data.iter().copied())?;
 
-    let flags = read_le_from_array!(data, byte_offset, u8)?;
+    let flags = read_le_from_array!(data, &mut byte_offset, u8)?;
 
     let strand = if (flags & bpaf_record_flags::ORIENT_C) == 0 {
         Strand::Forward
@@ -271,21 +148,26 @@ fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
         Strand::Reverse
     };
 
-    if (flags & bpaf_record_flags::RESERVED) != 0 {
+    let is_target_circular: bool = (flags & bpaf_record_flags::TARGET_CIRCULAR) != 0;
+
+    if is_target_circular {
+        // TODO: Implement circular wrap-around support for target...
         return Err(BPAFError::InvalidRecordFlags);
     }
 
+    let query_wraparound = (flags & bpaf_record_flags::RESERVED) != 0;
+
     let score = ((flags & bpaf_record_flags::HAS_SCORE) != 0)
-        .then(|| read_le_from_array!(data, byte_offset, f32))
+        .then(|| read_le_from_array!(data, &mut byte_offset, f32))
         .transpose()?;
     let e_value = ((flags & bpaf_record_flags::HAS_EVAL) != 0)
-        .then(|| read_le_from_array!(data, byte_offset, f64))
+        .then(|| read_le_from_array!(data, &mut byte_offset, f64))
         .transpose()?;
     let divergence = ((flags & bpaf_record_flags::HAS_DIV) != 0)
-        .then(|| read_le_from_array!(data, byte_offset, u16))
+        .then(|| read_le_from_array!(data, &mut byte_offset, u16))
         .transpose()?;
     let bit_score = ((flags & bpaf_record_flags::HAS_BITSCORE) != 0)
-        .then(|| read_le_from_array!(data, byte_offset, f32))
+        .then(|| read_le_from_array!(data, &mut byte_offset, f32))
         .transpose()?;
 
     let (cigar_pair_count, bytes_taken) =
@@ -342,6 +224,7 @@ fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
         divergence,
         bit_score,
         cigar,
+        query_wraparound,
     })
 }
 
@@ -355,60 +238,7 @@ pub struct SequenceEntry {
 }
 
 fn parse_sequence_record(index: usize, entry: ULEBEntry) -> Result<SequenceEntry, BPAFError> {
-    let data = &entry.data;
-
-    let mut data_offset = 0;
-
-    let run_count = read_le_from_array!(data, data_offset, u32)?;
-    let dna_ends = (0..run_count as usize)
-        .map(|_v| read_le_from_array!(data, data_offset, u32))
-        .collect::<Result<Vec<u32>, BPAFError>>()?;
-    let data_ends = (0..run_count as usize)
-        .map(|_v| read_le_from_array!(data, data_offset, u32))
-        .collect::<Result<Vec<u32>, BPAFError>>()?;
-
-    // Skip masks, aurora doesn't care about them...
-    let mask_run_count = read_le_from_array!(data, data_offset, u32)?;
-    data_offset += mask_run_count as usize * 2 * size_of::<u32>();
-
-    let two_bit_length = data_ends
-        .get(data_ends.len() & 0xFFFFFFFE)
-        .copied()
-        .unwrap_or(0) as usize;
-    let dna_length = dna_ends.last().copied().unwrap_or(0);
-
-    let two_bit_byte_length = two_bit_length / 4 + (two_bit_length % 4 > 0) as usize;
-    let two_bit_seq = &data[data_offset..data_offset + two_bit_byte_length];
-    let four_bit_seq = &data[data_offset + two_bit_byte_length..];
-
-    let mut run_offset = 0;
-    let mut data_offset_2 = 0;
-    let mut data_offset_4 = 0;
-    let mut sequence = vec![0u8; dna_length as usize];
-
-    for (i, (&run_end, &run_data_end)) in dna_ends.iter().zip(data_ends.iter()).enumerate() {
-        if i % 2 == 0 {
-            let data_run_length = run_data_end - data_offset_2;
-
-            for offset in run_offset..run_data_end {
-                let idx = data_offset_2 + offset % data_run_length;
-                let bit = (two_bit_seq[(idx / 4) as usize] >> (6 - ((idx % 4) * 2))) & 0b11;
-                sequence[offset as usize] = NUCLEOTIDE_ALPHABET_UTF8[bit as usize];
-            }
-            run_offset = run_end;
-            data_offset_2 = run_data_end;
-        } else {
-            let data_run_length = run_data_end - data_offset_4;
-
-            for offset in run_offset..run_data_end {
-                let idx = data_offset_4 + offset % data_run_length;
-                let bit = (four_bit_seq[(idx / 2) as usize] >> (4 - ((idx % 2) * 4))) & 0b1111;
-                sequence[offset as usize] = NUCLEOTIDE_ALPHABET_UTF8[bit as usize];
-            }
-            run_offset = run_end;
-            data_offset_4 = run_data_end;
-        }
-    }
+    let sequence = sequence_extension::decode_sequence(&entry.data)?;
 
     Ok(SequenceEntry {
         sequence_id: index,
@@ -418,7 +248,7 @@ fn parse_sequence_record(index: usize, entry: ULEBEntry) -> Result<SequenceEntry
 
 const BPAF_MAGIC: &'static [u8] = b"BPAF\x01";
 
-struct BPAFReader<R: SeekableReader> {
+pub struct BPAFReader<R: SeekableReader> {
     reader: R,
     header: BPAFHeader,
     footer: BPAFFooter,
@@ -591,6 +421,7 @@ impl<R: SeekableReader> BPAFReader<R> {
         (self.header.flags & bpaf_feature_flags::INCLUDES_SEQUENCES != 0).then(|| {
             self.read_table(3)
                 .enumerate()
+                .filter(|(_, r)| r.as_ref().map_or(true, |v| v.size > 0))
                 .map(|(i, r)| r.map(|v| parse_sequence_record(i, v)).flatten())
         })
     }
@@ -601,6 +432,7 @@ impl<R: SeekableReader> BPAFReader<R> {
         (self.header.flags & bpaf_feature_flags::INCLUDES_SEQUENCES != 0).then(|| {
             self.read_table(4)
                 .enumerate()
+                .filter(|(_, r)| r.as_ref().map_or(true, |v| v.size > 0))
                 .map(|(i, r)| r.map(|v| parse_sequence_record(i, v)).flatten())
         })
     }
@@ -635,228 +467,6 @@ impl FromIterator<SequenceEntry> for SequenceStore {
     }
 }
 
-pub struct BPAFFormat {}
-
-fn map_entry_id(
-    new_map: &VecMap<String>,
-    old_map: &Vec<String>,
-    value: Result<SequenceEntry, BPAFError>,
-) -> Result<SequenceEntry, anyhow::Error> {
-    let unwrapped_value = value?;
-    let seq_name = old_map.get(unwrapped_value.sequence_id).with_context(|| {
-        format!(
-            "Sequence id: {} is out of bounds!",
-            unwrapped_value.sequence_id
-        )
-    })?;
-    let new_seq_id = new_map
-        .key(seq_name)
-        .with_context(|| format!("Can't find sequence '{}' in provided sequences!", seq_name))?;
-
-    Ok(SequenceEntry {
-        sequence_id: new_seq_id,
-        sequence: unwrapped_value.sequence,
-    })
-}
-
-impl AlignmentFormat for BPAFFormat {
-    fn format_check(
-        primary_reader: &mut impl SeekableReader,
-        _secondary_reader: Option<&mut impl SeekableReader>,
-    ) -> anyhow::Result<FormatCheck> {
-        let header = BPAFReader::check_header(primary_reader);
-        match header {
-            Ok(_) => Ok(FormatCheck::Valid),
-            Err(e @ BPAFError::InvalidHeader(_)) => Ok(FormatCheck::Invalid(e.to_string())),
-            Err(e @ BPAFError::UnsupportedHeader(_)) => Ok(FormatCheck::Invalid(e.to_string())),
-            Err(v) => Err(v.into()),
-        }
-    }
-
-    fn read(
-        primary_reader: &mut impl SeekableReader,
-        secondary_reader: Option<&mut impl SeekableReader>,
-        substitution_matrices: VecMap<crate::substitution_matrix::SubstitutionMatrix>,
-    ) -> anyhow::Result<crate::alignment::AlignmentData> {
-        let mut reader = BPAFReader::new(primary_reader)?;
-
-        let queries_old = Result::<Vec<String>, BPAFError>::from_iter(reader.read_query_names())?;
-        let targets_old = Result::<Vec<String>, BPAFError>::from_iter(reader.read_target_names())?;
-        let sub_matrix_names_old: Vec<String> =
-            Result::<Vec<String>, BPAFError>::from_iter(reader.read_matrix_names())?;
-
-        let mut queries_new: VecMap<String> = vec!["skip".to_string()].into_iter().collect();
-        let mut targets_new = VecMap::new();
-        let mut target_groups = Vec::new();
-
-        // Iterate records to extract names actually used from the BPAF, we only keep those...
-        for (idx, record_or_error) in reader.read_records().enumerate() {
-            let error = |e| anyhow!("Record {}: {}", idx + 1, e);
-            let record = record_or_error?;
-
-            if record.target_id as usize >= targets_old.len() {
-                return Err(error("Target id out of bounds."));
-            }
-            if record.query_id as usize >= queries_old.len() {
-                return Err(error("Query id out of bounds."));
-            }
-            if record.matrix_id as usize >= sub_matrix_names_old.len() {
-                return Err(error("Matrix id out of bounds."));
-            }
-
-            let target_id = targets_new.insert(targets_old[record.target_id as usize].clone());
-            let query_id = queries_new.insert(queries_old[record.query_id as usize].clone());
-            let matrix_id = substitution_matrices
-                .key_by_name(&sub_matrix_names_old[record.matrix_id as usize])
-                .with_context(|| {
-                    format!(
-                        "No matrix with name: {}",
-                        sub_matrix_names_old[record.matrix_id as usize]
-                    )
-                })?;
-
-            let target_start = record.target_start as usize;
-            let target_end = (record.target_start + record.target_length - 1) as usize;
-
-            let target_group = match target_groups.get_mut(target_id) {
-                Some(group) => group,
-                None => {
-                    target_groups.push(TargetGroup {
-                        target_id,
-                        target_start,
-                        target_end,
-                        alignments: vec![],
-                        tandem_repeats: vec![],
-                    });
-                    target_groups.last_mut().unwrap()
-                }
-            };
-
-            let (query_start, query_end) = match record.strand {
-                Strand::Forward => (
-                    record.query_start as usize,
-                    (record.query_start + record.query_length - 1) as usize,
-                ),
-                Strand::Reverse => (
-                    (record.query_start + record.query_length - 1) as usize,
-                    record.query_start as usize,
-                ),
-                _ => return Err(error("Invalid strand value!")),
-            };
-
-            let sequence = AlignmentSequence {
-                query_seq: Arc::default(),
-                target_seq: Arc::default(),
-                cigar: record.cigar,
-            };
-
-            target_group.alignments.push(Alignment {
-                sequence,
-                query_id,
-                target_start,
-                target_end,
-                query_start,
-                query_end,
-                strand: record.strand,
-                // Set later...
-                id: 0,
-                substitution_matrix_id: matrix_id,
-            });
-            target_group.target_start = target_group.target_start.min(target_start);
-            target_group.target_end = target_group.target_end.max(target_end);
-        }
-
-        let mut query_lengths: HashMap<usize, usize> = HashMap::new();
-
-        let mut query_store = match reader.read_query_sequences() {
-            Some(iter) => Result::<SequenceStore, anyhow::Error>::from_iter(iter.map(|r| {
-                let r_new = map_entry_id(&queries_new, &queries_old, r);
-                if let Ok(v) = r_new.as_ref() {
-                    query_lengths.insert(v.sequence_id, v.sequence.len());
-                }
-                r_new
-            }))?,
-            None => SequenceStore::new(),
-        };
-
-        let mut target_store = match reader.read_target_sequences() {
-            Some(iter) => Result::<SequenceStore, anyhow::Error>::from_iter(
-                iter.map(|v| map_entry_id(&targets_new, &targets_old, v)),
-            )?,
-            None => SequenceStore::new(),
-        };
-
-        match secondary_reader {
-            Some(second_reader) => {
-                if target_store.sequence_count() > 0 || query_store.sequence_count() > 0 {
-                    eprintln!("BPAF already contains sequence data, extending with FASTA data...");
-                }
-
-                fasta::parse_fasta_file(
-                    second_reader,
-                    &targets_new,
-                    &queries_new,
-                    &mut target_store,
-                    &mut query_store,
-                    Some(&mut query_lengths),
-                )?;
-            }
-            None => {
-                if target_store.sequence_count() == 0 || query_store.sequence_count() == 0 {
-                    return Err(anyhow!(
-                        "BPAF contains no sequences, please provide a fasta file!"
-                    ));
-                }
-            }
-        }
-
-        // Check all query sequences have lengths...
-        // skip(1) skips the skip state...
-        for (idx, query) in queries_new.values().enumerate().skip(1) {
-            if !query_lengths.contains_key(&idx) {
-                return Err(anyhow!(
-                    "BPAF missing query length for sequence '{}'",
-                    query
-                ));
-            }
-        }
-
-        let query_sequences = query_store.into_index();
-        let target_sequences = target_store.into_index();
-
-        // Get alignment references for every sequence...
-        for group in target_groups.iter_mut() {
-            let target_id = group.target_id;
-            for al in group.alignments.iter_mut() {
-                let (q_start, q_end) = al.ordered_query_range();
-                let t_start = al.target_start;
-                let t_end = al.target_end;
-
-                al.sequence.target_seq = target_sequences
-                    .find(target_id, t_start, t_end)
-                    .ok_or(anyhow!("Unable to find needed target sequence!"))?;
-                al.sequence.query_seq = query_sequences
-                    .find(al.query_id, q_start, q_end)
-                    .ok_or(anyhow!("Unable to find needed query sequence!"))?;
-            }
-        }
-
-        Ok(crate::alignment::AlignmentData {
-            target_groups,
-            target_name_map: targets_new,
-            query_name_map: queries_new,
-            substitution_matrices,
-            target_sequences,
-            query_sequences,
-            query_lengths,
-        })
-    }
-
-    fn name() -> &'static str {
-        "BPAF"
-    }
-}
-
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
@@ -864,7 +474,7 @@ mod test {
     use super::*;
     use std::io::Cursor;
 
-    const BPAF_FILE: &'static [u8] = include_bytes!("../../fixtures/test/human-1mb.bpaf");
+    const BPAF_FILE: &'static [u8] = include_bytes!("../../../fixtures/test/human-1mb.bpaf");
 
     #[test]
     fn minimal_empty_file_bytes() -> anyhow::Result<()> {

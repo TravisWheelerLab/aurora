@@ -88,6 +88,7 @@ pub struct Alignment {
     pub id: usize,
     pub query_id: usize,
     pub substitution_matrix_id: usize,
+    pub wrap_on_query: bool,
 }
 
 struct AlignmentIterator<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> {
@@ -99,12 +100,20 @@ struct AlignmentIterator<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegmen
     cigar_remaining: usize,
     cigar_steps: usize,
     offset: usize,
+    end_offset: usize,
 }
 
 impl<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool>
     AlignmentIterator<'a, I, F>
 {
-    fn new(cigar: I, seq: &'a [u8], reverse: bool, gap_check: F) -> Self {
+    fn new(
+        cigar: I,
+        seq: &'a [u8],
+        reverse: bool,
+        gap_check: F,
+        offset: usize,
+        end_offset: usize,
+    ) -> Self {
         Self {
             cigar_seq: cigar,
             seq,
@@ -113,7 +122,8 @@ impl<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool>
             is_gap: false,
             cigar_remaining: 0,
             cigar_steps: 0,
-            offset: 0,
+            offset: offset,
+            end_offset: end_offset,
         }
     }
 }
@@ -124,7 +134,7 @@ impl<I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> Iterator
     type Item = u8;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.offset >= self.seq.len() {
+        if self.offset >= self.end_offset {
             return None;
         }
 
@@ -148,9 +158,10 @@ impl<I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> Iterator
         } else {
             let c = if self.reverse {
                 // Return reverse complement and reverse.
-                NUCLEOTIDE_TO_COMPLEMENT[self.seq[self.seq.len() - (self.offset + 1)] as usize]
+                NUCLEOTIDE_TO_COMPLEMENT
+                    [self.seq[(self.end_offset - (self.offset + 1)) % self.seq.len()] as usize]
             } else {
-                self.seq[self.offset]
+                self.seq[self.offset % self.seq.len()]
             };
             self.offset += 1;
             c
@@ -277,6 +288,7 @@ impl Alignment {
             id: 0,
             query_id: 0,
             substitution_matrix_id: 0,
+            wrap_on_query: false,
         }
     }
 
@@ -285,9 +297,11 @@ impl Alignment {
 
         AlignmentIterator::new(
             self.sequence.cigar.iter(),
-            &self.sequence.target_seq.1[self.target_start - offset..=self.target_end - offset],
+            &self.sequence.target_seq.1,
             false,
             |v| matches!(v, CigarSegment::TargetGap(_)),
+            self.target_start - offset,
+            self.target_end + 1 - offset,
         )
     }
 
@@ -302,9 +316,11 @@ impl Alignment {
 
         AlignmentIterator::new(
             self.sequence.cigar.iter(),
-            &self.sequence.query_seq.1[start - offset..=end - offset],
+            &self.sequence.query_seq.1,
             is_rev,
             |v| matches!(v, CigarSegment::QueryGap(_)),
+            start - offset,
+            end + 1 - offset,
         )
     }
 

@@ -31,10 +31,14 @@ async function bootstrap() {
 
   let data = await load_b64_gzip_json(data_elm.textContent);
 
+  data.alignmentMatricies = [];
   if (confidences) {
-    data.alignmentConfidences = await load_b64_gzip_json(
-      confidences.textContent,
-    );
+    for (let matrix_data of confidences.textContent.split("\n")) {
+      if (matrix_data.trim().length == 0) {
+        continue;
+      }
+      data.alignmentMatricies.push(await load_b64_gzip_json(matrix_data));
+    }
   }
 
   window.auroraData = data;
@@ -174,7 +178,18 @@ function run(data) {
   let rowToConf = [];
 
   let params = prepareData();
-  let charts = initializeCharts();
+  let charts = initializeCharts(
+    data.alignmentMatricies.filter((v) => !v.name.startsWith("_")).length,
+  );
+
+  function fixedDynamicText(config) {
+    let res = soda.dynamicText(config);
+    /*// To circumvent bug in soda's addToTextMaps ...
+    for (let emptySvg of document.querySelectorAll("body > svg")) {
+      emptySvg.remove();
+    }*/
+    return res;
+  }
 
   bindWidgets();
 
@@ -298,7 +313,7 @@ function run(data) {
     inputs.forEach((input) => input.addEventListener("input", handleEvent));
   }
 
-  function initializeCharts() {
+  function initializeCharts(matrix_count) {
     // default chart settings that
     // are shared across all charts
     let chartConf = {
@@ -379,7 +394,7 @@ function run(data) {
         });
 
         // labels
-        soda.dynamicText({
+        fixedDynamicText({
           chart: this,
           selector: "label",
           annotations: params.labels,
@@ -536,7 +551,7 @@ function run(data) {
         });
 
         // Render segment index and history count...
-        soda.dynamicText({
+        fixedDynamicText({
           chart: this,
           selector: "segmentInfo",
           annotations: params.historySegments,
@@ -572,7 +587,7 @@ function run(data) {
         });
 
         // Display the name of the block...
-        soda.dynamicText({
+        fixedDynamicText({
           chart: this,
           selector: "blocksLabel",
           annotations: params.historyBlocks,
@@ -619,7 +634,7 @@ function run(data) {
         soda.clickBehavior({
           chart: this,
           annotations: params.historyBlocks,
-          click: (s, d) => {
+          click: function (s, d) {
             let processedLinks = d.a.link_data;
 
             if (processedLinks) {
@@ -691,7 +706,7 @@ function run(data) {
     let alignments = new soda.Chart({
       ...chartConf,
       zoomable: true,
-      rowHeight: 44,
+      rowHeight: 32 + 12 * matrix_count,
 
       updateLayout(params) {
         let queryIds = [...new Set(params.proxy.map((a) => a.queryId))];
@@ -868,7 +883,7 @@ function run(data) {
             });
 
           annotations = annotations.concat(supplement);
-          soda.dynamicText({
+          fixedDynamicText({
             chart: this,
             selector: "labels",
             annotations,
@@ -877,7 +892,7 @@ function run(data) {
           });
 
           // tandem repeat labels
-          soda.dynamicText({
+          fixedDynamicText({
             chart: this,
             selector: "tr-labels",
             annotations: params.tandemRepeats,
@@ -887,103 +902,441 @@ function run(data) {
         }
 
         if (domainWidth < state.aliThresh) {
-          let annotations =
-            params.alignmentConfidences != null
-              ? domainFilter(params.alignmentConfidences)
-              : [];
-          annotations = annotations.map((val) => {
-            let offset = val.start;
-            let domain = this.domain;
-            let start = Math.max(Math.floor(domain[0]), val.start);
-            let end = Math.min(Math.ceil(domain[1]), val.end);
-            return {
-              id: val.id,
-              row: val.row,
-              values: val.values
-                .slice(start - offset, end + 1 - offset)
-                .map(Math.exp),
-              scores: val.values.slice(start - offset, end + 1 - offset),
-              norms: val.norms.slice(start - offset, end + 1 - offset),
-              start: start - 0.5,
-              end: end + 0.5,
-            };
-          });
+          for (let i = 0; i < params.alignmentMatricies.length; i++) {
+            let matrix = params.alignmentMatricies[i];
+            let d3 = soda.internalD3;
 
-          let heatmap_selection = soda.heatmap({
-            chart: this,
-            selector: "ali-seq-conf",
-            annotations: annotations,
-            y: (d) => y(d) + 12,
-            height: 12,
-          });
+            let annotations = domainFilter(matrix.seqs);
 
-          heatmap_selection
-            .selectAll(function () {
-              return this.children;
-            })
-            .on("mouseover", function (data) {
-              let element = this;
-              let d3 = soda.internalD3;
-              let bbox = element.getBoundingClientRect();
-              let x = d3.event.clientX - bbox.left;
-              let y = d3.event.clientY - bbox.top;
-
-              let cell = Math.floor((x / bbox.width) * data.a.scores.length);
-
-              d3.select(document.body)
-                .select(".heatmap-hover-tooltip")
-                .remove();
-
-              d3.select(document.body)
-                .select(".heatmap-highlight-tooltip")
-                .remove();
-
-              let cellX = Math.round(
-                bbox.left + cell * (bbox.width / data.a.scores.length),
-              );
-              let cellY = bbox.top;
-              let cellWidth = Math.round(bbox.width / data.a.scores.length);
-              let cellHeight = Math.round(bbox.height);
-
-              d3.select(document.body)
-                .append("div")
-                .attr("class", "heatmap-highlight-tooltip")
-                .style("position", "fixed")
-                .style("left", `${cellX}px`)
-                .style("top", `${cellY}px`)
-                .style("width", `${cellWidth}px`)
-                .style("height", `${cellHeight}px`)
-                .style("z-index", "1000")
-                .style("pointer-events", "none")
-                .style("background-color", "rgba(0, 255, 255, 0.4)");
-
-              d3.select(document.body)
-                .append("div")
-                .attr("class", "heatmap-hover-tooltip")
-                .style("position", "fixed")
-                .style("z-index", "1000")
-                .style("left", `${Math.round(cellX + cellWidth / 2)}px`)
-                .style("top", `${cellY - 5}px`)
-                .style("background-color", "lightblue")
-                .style("border-radius", "3px")
-                .style("transform", "translate(-50%, -100%)")
-                .style("padding", "3px")
-                .html(
-                  `Log Score: ${data.a.scores[cell] + data.a.norms[cell]}<br>Normalized Log Score: ${data.a.scores[cell]}<br>Normalized Score: ${data.a.values[cell]}`,
-                );
-            })
-            .on("mouseout", function () {
-              let d3 = soda.internalD3;
-              d3.select(document.body)
-                .select(".heatmap-hover-tooltip")
-                .remove();
-
-              d3.select(document.body)
-                .select(".heatmap-highlight-tooltip")
-                .remove();
+            annotations = annotations.map((val) => {
+              let offset = val.start;
+              let domain = this.domain;
+              let start = Math.max(Math.floor(domain[0]), val.start);
+              let end = Math.min(Math.ceil(domain[1]), val.end);
+              return {
+                id: val.id,
+                row: val.row,
+                values: val.values.slice(start - offset, end + 1 - offset),
+                start: start - 0.5,
+                end: end + 0.5,
+              };
             });
 
-          annotations = domainFilter(params.sequences);
+            let maxAbsValue = Math.max(
+              Math.abs(matrix.min),
+              Math.abs(matrix.max),
+            );
+
+            let heatmap_selection = soda.heatmap({
+              chart: this,
+              selector: `ali-seq-conf-${i}`,
+              annotations,
+              y: (d) => y(d) + 12 * (i + 1),
+              height: 12,
+              domain:
+                matrix.name == "windowed_score"
+                  ? [-maxAbsValue, maxAbsValue]
+                  : [matrix.min, matrix.max],
+              colorScheme:
+                matrix.name == "windowed_score"
+                  ? d3.interpolateRdBu
+                  : d3.interpolatePlasma,
+            });
+
+            fixedDynamicText({
+              chart: this,
+              selector: `ali-seq-conf-labels-${i}`,
+              fillColor: "black",
+              annotations,
+              y: (d) => y(d) + 12 * (i + 1),
+              x: (d) => Math.max(d.c.xScale(d.a.start), 0),
+              textAnchor: (d) =>
+                d.c.xScale(d.a.start) < 200 ? "start" : "end",
+              text: (d) => [matrix.name, "..."],
+            });
+
+            let attachHeatmapTooltip = (heatmap_selection) => {
+              heatmap_selection
+                .selectAll(function () {
+                  return this.children;
+                })
+                .on("mouseover", function (data) {
+                  let element = this;
+                  let d3 = soda.internalD3;
+                  let bbox = element.getBoundingClientRect();
+                  let x = d3.event.clientX - bbox.left;
+                  let y = d3.event.clientY - bbox.top;
+
+                  let cell = Math.floor(
+                    (x / bbox.width) * data.a.values.length,
+                  );
+
+                  d3.select(document.body)
+                    .select(".heatmap-hover-tooltip")
+                    .remove();
+
+                  d3.select(document.body)
+                    .select(".heatmap-highlight-tooltip")
+                    .remove();
+
+                  let cellX = Math.round(
+                    bbox.left + cell * (bbox.width / data.a.values.length),
+                  );
+                  let cellY = bbox.top;
+                  let cellWidth = Math.round(bbox.width / data.a.values.length);
+                  let cellHeight = Math.round(bbox.height);
+
+                  d3.select(document.body)
+                    .append("div")
+                    .attr("class", "heatmap-highlight-tooltip")
+                    .style("position", "fixed")
+                    .style("left", `${cellX}px`)
+                    .style("top", `${cellY}px`)
+                    .style("width", `${cellWidth}px`)
+                    .style("height", `${cellHeight}px`)
+                    .style("z-index", "1000")
+                    .style("pointer-events", "none")
+                    .style("background-color", "rgba(0, 255, 255, 0.4)");
+
+                  d3.select(document.body)
+                    .append("div")
+                    .attr("class", "heatmap-hover-tooltip")
+                    .style("position", "fixed")
+                    .style("z-index", "1000")
+                    .style("left", `${Math.round(cellX + cellWidth / 2)}px`)
+                    .style("top", `${cellY - 5}px`)
+                    .style("background-color", "lightblue")
+                    .style("border-radius", "3px")
+                    .style("transform", "translate(-50%, -100%)")
+                    .style("padding", "3px")
+                    .html(
+                      `Target Position: ${Math.ceil(data.a.start) + cell}<br>Value: ${data.a.values[cell]}`,
+                    );
+                })
+                .on("mouseout", function () {
+                  let d3 = soda.internalD3;
+                  d3.select(document.body)
+                    .select(".heatmap-hover-tooltip")
+                    .remove();
+
+                  d3.select(document.body)
+                    .select(".heatmap-highlight-tooltip")
+                    .remove();
+                });
+            };
+
+            attachHeatmapTooltip(heatmap_selection);
+
+            if (matrix.name == "windowed_score") {
+              heatmap_selection
+                .selectAll(function () {
+                  return this.children;
+                })
+                .on("click", function (data) {
+                  let element = this;
+                  let d3 = soda.internalD3;
+                  let bbox = element.getBoundingClientRect();
+                  let x = d3.event.clientX - bbox.left;
+                  let y = d3.event.clientY - bbox.top;
+
+                  let cell = Math.floor(
+                    (x / bbox.width) * data.a.values.length,
+                  );
+
+                  let bodyElem = d3.select(document.body);
+                  let dialogClass = `heatmap-info-${data.a.row}-${cell}`;
+                  let moveEvtSelector = `mousemove.${dialogClass}`;
+
+                  let dialog = bodyElem
+                    .append("div")
+                    .attr("class", dialogClass)
+                    .style("position", "fixed")
+                    .style("z-index", "500")
+                    .style("left", "50%")
+                    .style("top", "50%")
+                    .style("background-color", "white")
+                    .style("border", "1px solid black")
+                    .style("border-radius", "3px")
+                    .style("transform", "translate(-50%, -50%)")
+                    .style("padding", "3px");
+
+                  let center_val = Math.ceil(data.a.start) + cell;
+
+                  let dialog_header = dialog
+                    .append("div")
+                    .style("width", "100%")
+                    .style("height", "1.5em")
+                    .style("text-align", "center")
+                    .text(
+                      `Query '${params.proxy.find((d) => d.row == data.a.row)?.query}', Alignment ${data.a.row}, Target Position ${center_val}`,
+                    );
+
+                  let pos = [0, 0];
+                  let offset = [0, 0];
+                  let inDrag = false;
+
+                  dialog_header
+                    .on("mousedown", () => {
+                      let evt = d3.event;
+                      if (!inDrag) {
+                        pos = [
+                          Math.floor(
+                            evt.clientX - document.body.clientWidth / 2,
+                          ),
+                          Math.floor(
+                            evt.clientY - document.body.clientHeight / 2,
+                          ),
+                        ];
+                        let dRect = dialog.node().getBoundingClientRect();
+                        offset = [
+                          Math.floor(
+                            dRect.x +
+                              dRect.width / 2 -
+                              document.body.clientWidth / 2,
+                          ),
+                          Math.floor(
+                            dRect.y +
+                              dRect.height / 2 -
+                              document.body.clientHeight / 2,
+                          ),
+                        ];
+                        inDrag = true;
+                      }
+                    })
+                    .on("mouseup", () => {
+                      inDrag = false;
+                    });
+
+                  bodyElem.on(moveEvtSelector, () => {
+                    let evt = d3.event;
+                    if (inDrag) {
+                      let offX = Math.floor(
+                        evt.clientX - document.body.clientWidth / 2,
+                      );
+                      let offY = Math.floor(
+                        evt.clientY - document.body.clientHeight / 2,
+                      );
+
+                      let trueOffX = offset[0] + offX - pos[0];
+                      let trueOffY = offset[1] + offY - pos[1];
+
+                      dialog
+                        .style("left", `calc(50% + ${trueOffX}px)`)
+                        .style("top", `calc(50% + ${trueOffY}px)`);
+                    }
+                  });
+
+                  dialog_header
+                    .append("button")
+                    .text("X")
+                    .style("float", "right")
+                    .on("click", () => {
+                      bodyElem.on(moveEvtSelector, null);
+                      dialog.remove();
+                    });
+
+                  let chart_selection = `window-score-${data.a.row}-${cell}`;
+
+                  let unclamped_start_val =
+                    center_val - Math.floor(params.scoreWindowSize / 2);
+                  let unclamped_end_val =
+                    unclamped_start_val + params.scoreWindowSize - 1;
+
+                  let matrixData = [];
+                  let chartStart = Infinity;
+                  let chartEnd = -Infinity;
+                  let nextRow = 2;
+
+                  for (let mat of params.extraMatricies.slice().reverse()) {
+                    let filtered_res = mat.seqs.filter(
+                      (v) => v.row == data.a.row,
+                    );
+                    if (filtered_res.length == 1) {
+                      filtered_res = filtered_res[0];
+                      let start = Math.max(
+                        filtered_res.start,
+                        Math.min(unclamped_start_val, filtered_res.end),
+                      );
+                      let end = Math.max(
+                        filtered_res.start,
+                        Math.min(unclamped_end_val, filtered_res.end),
+                      );
+                      let values = filtered_res.values.slice(
+                        start - filtered_res.start,
+                        end + 1 - filtered_res.start,
+                      );
+
+                      chartStart = Math.min(chartStart, start);
+                      chartEnd = Math.max(chartEnd, end);
+
+                      if (mat.name == "target_gap_costs") {
+                        values = values.slice(0, values.length - 1);
+                      } else {
+                        start -= 0.5;
+                        end += 0.5;
+                      }
+
+                      matrixData.push({
+                        id: mat.name,
+                        name: mat.name,
+                        start,
+                        end,
+                        row: nextRow++,
+                        values,
+                      });
+                    }
+                  }
+
+                  let targetEntries = params.genomeSeqeunces
+                    .filter((v) => v.start < chartEnd && v.end > chartStart)
+                    .map((v) => {
+                      return { ...v, row: 0 };
+                    });
+                  let queryEntriesGood = params.sequences
+                    .filter(
+                      (v) =>
+                        v.start < chartEnd &&
+                        v.end > chartStart &&
+                        v.row == data.a.row,
+                    )
+                    .map((v) => {
+                      return { ...v, row: 1 };
+                    });
+                  let queryEntriesBad = params.gaps
+                    .filter(
+                      (v) =>
+                        v.start < chartEnd &&
+                        v.end > chartStart &&
+                        v.row == data.a.row,
+                    )
+                    .map((v) => {
+                      return { ...v, row: 1 };
+                    });
+
+                  let dialog_content = dialog
+                    .append("div")
+                    .attr("id", chart_selection)
+                    .style("overflow-y", "auto")
+                    .style("width", "min(100vw - 2em, 70em)")
+                    .style("height", "min(100vh - 2em, 30em)");
+
+                  let chart = new soda.Chart({
+                    selector: `div#${chart_selection}`,
+                    rowHeight: 30,
+                    rowCount: 5,
+                    updateLayout(params) {
+                      this.layout = {
+                        row: (d) => d.a.row,
+                        rowCount: this.rowCount,
+                      };
+                    },
+                    draw(params) {
+                      let d3 = soda.internalD3;
+                      let seqOffset = this.rowHeight * (1 / 3);
+
+                      soda.sequence({
+                        chart: this,
+                        selector: "genome",
+                        annotations: params.genome,
+                        y: (d) =>
+                          this.rowHeight * this.layout.row(d) + seqOffset,
+                      });
+
+                      soda.sequence({
+                        chart: this,
+                        selector: "ali-seq",
+                        annotations: params.sequences,
+                        y: (d) =>
+                          this.rowHeight * this.layout.row(d) + seqOffset,
+                        fillColor: (d) =>
+                          d.a.id[0] == "m"
+                            ? "green"
+                            : d.a.id[0] == "s"
+                              ? "orange"
+                              : "red",
+                      });
+
+                      soda.sequence({
+                        chart: this,
+                        selector: "ali-gaps",
+                        annotations: params.gaps,
+                        y: (d) =>
+                          this.rowHeight * this.layout.row(d) - 11 + seqOffset,
+                        fillColor: "red",
+                      });
+
+                      let dialog_heatmap_selection = soda.heatmap({
+                        chart: this,
+                        selector: "heatmaps",
+                        annotations: params.annotations,
+                        height: 15,
+                        y: (d) => this.rowHeight * this.layout.row(d) + 15,
+                        domain: (d) => {
+                          let highestAbsVal = Math.max(
+                            ...d.a.values.map((v) => Math.abs(v)),
+                          );
+                          return [-highestAbsVal, highestAbsVal];
+                        },
+                        colorScheme: d3.interpolateRdBu,
+                      });
+
+                      attachHeatmapTooltip(dialog_heatmap_selection);
+
+                      fixedDynamicText({
+                        chart: this,
+                        selector: "heatmap_desc",
+                        annotations: params.annotations,
+                        text: (d) => [`${d.a.name}`],
+                        fontSize: 12,
+                      });
+
+                      soda.rectangle({
+                        chart: this,
+                        selector: "center-highlight",
+                        annotations: [
+                          {
+                            id: "center-highlight-1",
+                            row: 0,
+                            start: center_val - 0.5,
+                            end: center_val + 0.5,
+                          },
+                        ],
+                        fillColor: "transparent",
+                        strokeColor: "black",
+                        strokeWidth: 2,
+                        height: this.rowHeight * 2,
+                      });
+                    },
+                  });
+
+                  chart.render({
+                    annotations: matrixData,
+                    genome: targetEntries,
+                    sequences: queryEntriesGood,
+                    gaps: queryEntriesBad,
+                    rowCount: 5,
+                  });
+
+                  let matrixText = matrixData
+                    .map((v) => `${v.name}\n${v.values.join(", ")}`)
+                    .join("\n");
+
+                  let sumValue = matrixData
+                    .map((v) => v.values.reduce((a, b) => a + b))
+                    .reduce((a, b) => a + b);
+                  matrixText += `\n\nTotal Sum: ${sumValue}\nAurora Value: ${data.a.values[cell]}`;
+
+                  dialog_content.append("h4").text("Raw Values");
+                  dialog_content
+                    .append("pre")
+                    .style("background-color", "lightgray")
+                    .style("overflow", "auto")
+                    .text(matrixText);
+                });
+            }
+          }
+
+          let annotations = domainFilter(params.sequences);
           soda.sequence({
             chart: this,
             selector: "ali-seq",
@@ -1031,11 +1384,13 @@ function run(data) {
         });
 
         soda.tooltip({
+          chart: this,
           annotations: params.ambiguousTrace.concat(params.conclusiveTrace),
           text: (d) => `confidence: ${d.a.conf}`,
         });
 
         soda.tooltip({
+          chart: this,
           annotations: params.confidenceSegments,
           text: (d) =>
             `${d.a.query}: ` +
@@ -1114,10 +1469,14 @@ function run(data) {
         inactiveSegments: params.inactiveSegments[state.traceIteration],
         confidenceSegments:
           params.confidenceSegments[state.traceIteration].filter(queryFilter),
-        alignmentConfidences:
-          params.alignmentConfidences != null
-            ? params.alignmentConfidences.filter(queryFilter)
-            : null,
+        alignmentMatricies: params.alignmentMatricies.map((mat) => {
+          return {
+            name: mat.name,
+            min: mat.min,
+            max: mat.max,
+            seqs: mat.seqs.filter(queryFilter),
+          };
+        }),
       };
 
       this.renderParams = filteredParams;
@@ -1532,34 +1891,53 @@ function run(data) {
     return new Float32Array(intView.buffer);
   }
 
-  function prepareAlignmentConfidences(alScores) {
-    if (alScores == null) return alScores;
+  function prepareAlignmentMatricies(matricies) {
+    let newMatricies = [];
+    let newExtraMatricies = [];
+    let ids = 0;
 
-    let alignment_scores = [];
-    let i = 0;
+    for (let mat of matricies) {
+      let alignment_scores = [];
+      let row = 0;
 
-    for (const entry of alScores) {
-      let tokens = entry.split(",");
+      for (const entry of mat.seqs) {
+        let tokens = entry.split(",");
 
-      let start = parseInt(tokens[0]);
-      let end = parseInt(tokens[1]);
-      let values = base64ToFloats(tokens[2]);
-      let norms = base64ToFloats(tokens[3]);
+        let start = parseInt(tokens[0]);
+        let end = parseInt(tokens[1]);
+        let values = base64ToFloats(tokens[2]);
 
-      alignment_scores.push({
-        start,
-        end,
-        values,
-        norms,
-        id: `${i}`,
-        row: i,
-        average: values.reduce((acc, v) => acc + v, 0) / values.length,
-      });
+        alignment_scores.push({
+          start,
+          end,
+          values,
+          id: `${ids}`,
+          row,
+        });
 
-      i++;
+        row++;
+        ids++;
+      }
+
+      let newMatrix = {
+        name: mat.name,
+        min: mat.min,
+        max: mat.max,
+        seqs: alignment_scores,
+      };
+
+      if (mat.name.startsWith("_")) {
+        newMatrix.name = newMatrix.name.slice(1);
+        newExtraMatricies.push(newMatrix);
+      } else {
+        newMatricies.push(newMatrix);
+      }
     }
 
-    return alignment_scores;
+    return {
+      alignmentMatricies: newMatricies,
+      extraMatricies: newExtraMatricies,
+    };
   }
 
   function prepareData() {
@@ -1627,9 +2005,9 @@ function run(data) {
         data.targetStart,
         data.includesEntryStates,
       ),
-      alignmentConfidences: prepareAlignmentConfidences(
-        data.alignmentConfidences,
-      ),
+      ...prepareAlignmentMatricies(data.alignmentMatricies),
+      genomeSeqeunces: genomeAnn,
+      scoreWindowSize: data.scoreWindowSize,
     };
 
     alignments.proxy.forEach((a) => {
@@ -1714,11 +2092,6 @@ function run(data) {
       ...params.alignments,
       ...coords,
     });
-
-    // Remove generated svg elements...
-    for (let emptySvg of document.querySelectorAll("body > svg")) {
-      emptySvg.remove();
-    }
   }
 
   function render() {

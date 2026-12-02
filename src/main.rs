@@ -161,16 +161,15 @@ pub struct AnnotationArgs {
     )]
     pub query_jump_penalty: f64,
 
-    /// The number of skip loops that are
-    /// equal to a jump between query models
+    /// The cost of jumping to the skip state measured in query jump penalties.
     #[arg(
-        short = 'L',
-        long = "skip-loop",
-        default_value = "30",
-        value_name = "n",
-        value_parser = ranged::<usize>(1..)
+        short = 'M',
+        long = "skip-jump-multiplier",
+        default_value = "0.55",
+        value_name = "f",
+        value_parser = ranged::<f64>(0.0..)
     )]
-    pub num_skip_loops_eq_to_jump: usize,
+    pub skip_jump_multiplier: f64,
 
     /// The max distance across positions
     /// in the target (genome) at which a join is
@@ -246,15 +245,25 @@ pub struct AnnotationArgs {
     )]
     pub background_window_size: usize,
 
-    /// Apply an additional penalty to the skip state score.
+    /// Apply an additional penalty globally to the skip state score.
     #[arg(
         short = 'S',
-        long = "skip-state-penalty",
+        long = "skip-state-shift",
         default_value = "0.0",
         value_name = "f",
         allow_negative_numbers = true
     )]
     pub skip_state_score_shift: f64,
+
+    /// The percent identity of sequence the skip state should model.
+    #[arg(
+        short = 'P',
+        long = "skip-state-percent-id",
+        default_value = "0.4",
+        value_name = "f",
+        value_parser = ranged::<f64>(0.0..1.0)
+    )]
+    pub skip_state_percent_identity: f64,
 
     /// The minimum cost for keeping an alignment in a segment for history tracing.
     #[arg(

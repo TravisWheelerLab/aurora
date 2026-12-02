@@ -57,6 +57,10 @@ impl<T: std::cmp::Ord> VecMap<T> {
         &self.values[key]
     }
 
+    pub fn get_optional(&self, key: usize) -> Option<&T> {
+        self.values.get(key)
+    }
+
     #[allow(dead_code)]
     pub fn contains(&self, value: &T) -> bool {
         self.key(value).is_some()

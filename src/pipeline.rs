@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{fmt::Display, fs};
 
 use itertools::Itertools;
 
@@ -13,7 +13,7 @@ use crate::{
     },
     join_estimation::{JoinEstimator, JoinStatisticsCollector},
     matrix::{Matrix, MatrixDef},
-    score_params::{approximate_ideal_skip_state_score, ScoreParams},
+    score_params::ScoreParams,
     segments::{assemble_and_link_segments, segments_from_matrix_trace, InitialSegments},
     support::windowed_confidence,
     trace_statistics::TraceStatistics,
@@ -22,7 +22,10 @@ use crate::{
         debug::{dump_debug_history_info, dump_final_trace_statistics},
         AdjudicationSodaDataArgs, RegionAdjudicationSodaWriter,
     },
-    windowed_scores::{build_target_seq_from_alignments, windowed_score, Background},
+    windowed_scores::{
+        build_target_seq_from_alignments, dump_debug_windowed_score_info, windowed_score,
+        Background,
+    },
     AuroraArgs,
 };
 
@@ -171,7 +174,7 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
     let score_params = ScoreParams::new(
         proximity_group.alignments.len(),
         annot_args.query_jump_penalty,
-        annot_args.num_skip_loops_eq_to_jump,
+        annot_args.skip_jump_multiplier,
     );
 
     let matrix_def = MatrixDef::from_proximity_group(proximity_group, true);
@@ -189,13 +192,7 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
         &target_seq,
         target_start,
         target_length,
-        args.annotation_args.background_window_size,
-    );
-
-    let skip_state_score = approximate_ideal_skip_state_score(
-        &score_params,
-        annot_args.num_skip_loops_eq_to_jump as f64,
-        annot_args.skip_state_score_shift,
+        annot_args.background_window_size,
     );
 
     windowed_score(
@@ -204,12 +201,41 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
         proximity_group.tandem_repeats,
         &alignment_data.substitution_matrices,
         &background,
-        args.annotation_args.score_window_size,
-        skip_state_score,
+        annot_args.score_window_size,
+        annot_args.skip_state_percent_identity,
+        annot_args.skip_state_score_shift,
     )
     .unwrap();
 
+    if let Some(viz_writer) = region_viz_writer.as_mut() {
+        if args.visualization_args.debug {
+            dump_debug_windowed_score_info(
+                &matrix_def,
+                viz_writer,
+                proximity_group.alignments,
+                proximity_group.tandem_repeats,
+                &alignment_data.substitution_matrices,
+                &background,
+                args.annotation_args.skip_state_percent_identity,
+            )
+            .expect("Unable to write cost matricies!");
+
+            viz_writer
+                .write_matrix("windowed_score", &confidence_matrix)
+                .expect("Unable to write windowed_score matrix!");
+        }
+    }
+
     confidence(&mut confidence_matrix);
+
+    if let Some(viz_writer) = region_viz_writer.as_mut() {
+        if args.visualization_args.debug {
+            viz_writer
+                .write_matrix("unwindowed_confidence", &confidence_matrix)
+                .expect("Unable to write unwindowed_confidence matrix!");
+        }
+    }
+
     let confidence_by_row = windowed_confidence(
         &mut confidence_matrix,
         args.annotation_args.score_window_size,
@@ -247,9 +273,9 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
     }
 
     if let Some(viz_writer) = region_viz_writer.as_mut() {
-        if args.visualization_args.viz_enable_scores {
+        if args.visualization_args.viz_enable_scores || args.visualization_args.debug {
             viz_writer
-                .write_confidences(&confidence_matrix)
+                .write_matrix("confidence", &confidence_matrix)
                 .expect("Unable to write confidences!!!");
         }
     }
@@ -306,28 +332,46 @@ pub fn run_history_trace<T: JoinEstimator, S: JoinStatisticsCollector>(
     let history_lengths = get_history_lengths(&history);
 
     if args.visualization_args.debug {
-        dump_debug_history_info(
-            &history,
-            segments,
-            proximity_group.target_start,
-            &history_lengths,
-            vis_args.viz_output_path.join("history_info.csv"),
-        )
-        .map_err(|_| eprintln!("Unable to save debug history info!"))
-        .ok();
+        let viz_dir = vis_args
+            .viz_output_path
+            .join(naive_trace.region_index.to_string());
+
+        fs::create_dir_all(&viz_dir)
+            .map(|()| {
+                dump_debug_history_info(
+                    &history,
+                    segments,
+                    proximity_group.target_start,
+                    &history_lengths,
+                    viz_dir.join("history_info.csv"),
+                )
+                .map_err(|_| eprintln!("Unable to save debug history info!"))
+                .ok();
+            })
+            .map_err(|_| eprintln!("Unable to save debug history info!"))
+            .ok();
     }
 
     let refined_trace_segments = backtrace_histories(segments, &history, naive_trace.region_index);
 
     if args.visualization_args.debug {
-        dump_final_trace_statistics(
-            &history,
-            segments,
-            &refined_trace_segments,
-            vis_args.viz_output_path.join("final_trace_stats.csv"),
-        )
-        .map_err(|_| eprintln!("Unable to save final trace statistics!"))
-        .ok();
+        let viz_dir = vis_args
+            .viz_output_path
+            .join(naive_trace.region_index.to_string());
+
+        fs::create_dir_all(&viz_dir)
+            .map(|()| {
+                dump_final_trace_statistics(
+                    &history,
+                    segments,
+                    &refined_trace_segments,
+                    viz_dir.join("final_trace_stats.csv"),
+                )
+                .map_err(|_| eprintln!("Unable to save final trace statistics!"))
+                .ok();
+            })
+            .map_err(|_| eprintln!("Unable to save final trace statistics!"))
+            .ok();
     }
 
     // Grab the annotations...
@@ -356,6 +400,7 @@ pub fn run_history_trace<T: JoinEstimator, S: JoinStatisticsCollector>(
                 segments,
                 history_counts: &get_history_lengths(&history),
                 links: &assembly_graph,
+                score_window_size: args.annotation_args.score_window_size,
                 includes_entry_states: naive_trace.includes_entry_states,
             })
             .expect("Unable to write visualization!");
