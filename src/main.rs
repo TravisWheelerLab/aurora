@@ -75,7 +75,7 @@ static GLOBAL: Jemalloc = Jemalloc;
 #[command(about = "Aurora is a tool that performs biological sequence annotation adjudication.")]
 pub struct AuroraArgs {
     /// The path to formatted alignments, and also an optional library file for sequences.
-    #[arg(short='a', long, num_args = 1..=2, value_name = "path")]
+    #[arg(required=true, short='a', long, num_args = 1..=2, value_name = "path")]
     alignments: Vec<String>,
 
     /// The path to substitution matrices
