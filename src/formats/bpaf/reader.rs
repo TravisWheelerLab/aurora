@@ -132,7 +132,7 @@ fn parse_ulebs<const NUM: usize>(
 
 // Note: BPAF as specified in repeat masker identifies target as consensus sequences and queries as whole genomes.
 // In aurora we define them the exact opposite. This BPAF reader uses aurora definitions.
-fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
+fn parse_bpaf_record(entry: ULEBEntry, index: usize) -> Result<BPAFRecord, BPAFError> {
     let data = entry.data;
 
     let (
@@ -148,14 +148,14 @@ fn parse_bpaf_record(entry: ULEBEntry) -> Result<BPAFRecord, BPAFError> {
         Strand::Reverse
     };
 
-    let is_target_circular: bool = (flags & bpaf_record_flags::TARGET_CIRCULAR) != 0;
+    let query_wraparound: bool = (flags & bpaf_record_flags::TARGET_CIRCULAR) != 0;
 
-    if is_target_circular {
-        // TODO: Implement circular wrap-around support for target...
-        return Err(BPAFError::InvalidRecordFlags);
+    if (flags & bpaf_record_flags::RESERVED) != 0 {
+        return Err(BPAFError::InvalidRecordFlags(
+            index as u64,
+            (flags & bpaf_record_flags::RESERVED) as u64,
+        ));
     }
-
-    let query_wraparound = (flags & bpaf_record_flags::RESERVED) != 0;
 
     let score = ((flags & bpaf_record_flags::HAS_SCORE) != 0)
         .then(|| read_le_from_array!(data, &mut byte_offset, f32))
@@ -449,7 +449,8 @@ impl<R: SeekableReader> BPAFReader<R> {
             .into_iter()
             .chain(
                 ULEBEntryIterator::new(&mut self.reader, Some(bytes_taken))
-                    .map(|r| r.map(parse_bpaf_record).flatten()),
+                    .enumerate()
+                    .map(|(i, r)| r.map(|v| parse_bpaf_record(v, i)).flatten()),
             )
             .take_while(|r| r.is_ok())
     }

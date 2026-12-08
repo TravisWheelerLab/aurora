@@ -98,8 +98,6 @@ pub enum BPAFError {
     InvalidULEB(u64),
     #[error("invalid field, expected size: {0}, actual size: {1}")]
     InvalidField(u64, u64),
-    #[error("Reserved bits were set for a record.")]
-    InvalidRecordFlags,
     #[error("invalid cigar string, expected length is {0}, but computed length is {1}")]
     InvalidCigar(u64, u64),
     #[error("failed to decode string entry due to: {0}")]
@@ -109,4 +107,23 @@ pub enum BPAFError {
     #[cfg(test)]
     #[error("Invalid nucleotide code.")]
     InvalidNucleotideCode(char),
+    // Extra...
+    #[error("{0}: checksum mismatch (stored {1:#010x}, computed {2:#010x})")]
+    ChecksumMismatch(&'static str, u32, u32),
+    #[error("{0}: unknown codec {1}")]
+    UnknownCodec(&'static str, u8),
+    #[error("{0}: failed to decompress: {1}")]
+    Decompression(&'static str, io::Error),
+    #[error("block {0}: reserved delta bits set ({1:#04x})")]
+    InvalidDelta(usize, u8),
+    #[error("record {0}: unknown flag bits set ({1:#x})")]
+    InvalidRecordFlags(u64, u64),
+    #[error("record {0}: {1}")]
+    InvalidRecord(u64, String),
+    #[error("{0} sequence table entry {1}: {2}")]
+    InvalidSequenceEntry(&'static str, usize, String),
+    #[error("invalid stored letters for sequence '{0}': {1}")]
+    InvalidLetters(String, String),
+    #[error("malformed BPAF file: {0}")]
+    Malformed(String),
 }
