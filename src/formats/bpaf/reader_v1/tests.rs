@@ -150,12 +150,12 @@ fn file_with_record(record: TRecord) -> TFile {
     }
 }
 
-fn record_error(record: TRecord) -> BPAFV1Error {
+fn record_error(record: TRecord) -> BPAFError {
     let mut r = open(file_with_record(record).build()).expect("tail should be valid");
     all_records(&mut r).expect_err("record should be rejected")
 }
 
-fn open_error(file: TFile) -> BPAFV1Error {
+fn open_error(file: TFile) -> BPAFError {
     match open(file.build()) {
         Ok(_) => panic!("file should be rejected"),
         Err(e) => e,
@@ -842,34 +842,32 @@ fn metadata_origin_sections_and_offset_start() -> anyhow::Result<()> {
 
 #[test]
 fn header_and_footer_errors() {
-    use crate::formats::bpaf::data::BPAFError as E;
-
     let mut v0 = SPEC_EMPTY.to_vec();
     v0[5] = 0;
-    assert!(is_base(&open(v0).err().unwrap(), |b| matches!(
-        b,
-        E::UnsupportedHeader(_)
-    )));
+    assert!(matches!(
+        open(v0).err().unwrap(),
+        BPAFError::UnsupportedHeader(_)
+    ));
 
     let mut magic = SPEC_EMPTY.to_vec();
     magic[0] = b'X';
-    assert!(is_base(&open(magic).err().unwrap(), |b| matches!(
-        b,
-        E::InvalidHeader(_)
-    )));
+    assert!(matches!(
+        open(magic).err().unwrap(),
+        BPAFError::InvalidHeader(_)
+    ));
 
     let mut reserved = SPEC_EMPTY.to_vec();
     reserved[6] = 1;
     assert!(matches!(
         open(reserved).err().unwrap(),
-        BPAFError::ReservedHeaderByte(1)
+        BPAFError::InvalidHeader(_)
     ));
 
     let truncated = SPEC_EMPTY[..SPEC_EMPTY.len() - 1].to_vec();
-    assert!(is_base(&open(truncated).err().unwrap(), |b| matches!(
-        b,
-        E::InvalidFooter(_)
-    )));
+    assert!(matches!(
+        open(truncated).err().unwrap(),
+        BPAFError::InvalidFooter(_)
+    ));
 
     assert!(open(SPEC_EMPTY[..10].to_vec()).is_err());
 
@@ -1202,6 +1200,6 @@ fn tail_errors() {
             tail_codec: 7,
             ..base_file()
         }),
-        BPAFV1Error::UnknownCodec("tail", 7)
+        BPAFError::UnknownCodec("tail", 7)
     ));
 }
