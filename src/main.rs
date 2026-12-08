@@ -309,13 +309,13 @@ pub struct IoArgs {
 
 #[derive(Args, Debug, Clone)]
 pub struct SimpleRepeatArgs {
-    /// The path to ULTRA output. Must be ULTRA's JSON output format.
+    /// The path to simple repeat annotations. May also include a path to a sequence library if format provided doesn't include sequences.
     #[arg(short = 's', long, value_name = "path", num_args = 0..=2)]
     pub simple_repeats: Vec<PathBuf>,
 
-    /// Don't adjudicate regions that are only made up of tandem repeats
-    #[arg(short = 'X', long = "exclude-isolated-tr")]
-    pub exclude_isolated_tandem_repeats: bool,
+    /// Don't adjudicate regions that are only made up of simple or tandem repeats
+    #[arg(short = 'X', long = "exclude-isolated-sr")]
+    pub exclude_isolated_simple_repeats: bool,
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -373,7 +373,7 @@ fn main() -> Result<()> {
     )
     .into_iter()
     .filter(|g| {
-        if args.simple_repeat_args.exclude_isolated_tandem_repeats {
+        if args.simple_repeat_args.exclude_isolated_simple_repeats {
             !g.alignments.is_empty()
         } else {
             true
