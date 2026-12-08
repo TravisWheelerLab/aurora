@@ -36,24 +36,30 @@ fn map_entry_id(
 }
 
 impl AlignmentFormat for BPAFFormat {
-    fn format_check(
-        primary_reader: &mut impl SeekableReader,
-        _secondary_reader: Option<&mut impl SeekableReader>,
-    ) -> anyhow::Result<FormatCheck> {
-        let header = BPAFReader::check_header(primary_reader);
-        match header {
-            Ok(_) => Ok(FormatCheck::Valid),
-            Err(e @ BPAFError::InvalidHeader(_)) => Ok(FormatCheck::Invalid(e.to_string())),
-            Err(e @ BPAFError::UnsupportedHeader(_)) => Ok(FormatCheck::Invalid(e.to_string())),
-            Err(v) => Err(v.into()),
+    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck> {
+        if let Some(primary_reader) = readers.get_mut(0) {
+            let header = BPAFReader::check_header(primary_reader);
+            match header {
+                Ok(_) => Ok(FormatCheck::Valid),
+                Err(e @ BPAFError::InvalidHeader(_)) => Ok(FormatCheck::Invalid(e.to_string())),
+                Err(e @ BPAFError::UnsupportedHeader(_)) => Ok(FormatCheck::Invalid(e.to_string())),
+                Err(v) => Err(v.into()),
+            }
+        } else {
+            Ok(FormatCheck::Invalid(
+                "BPAF format requires at least 1 file.".to_string(),
+            ))
         }
     }
 
-    fn read(
-        primary_reader: &mut impl SeekableReader,
-        secondary_reader: Option<&mut impl SeekableReader>,
+    fn read<T: SeekableReader>(
+        readers: Vec<T>,
         substitution_matrices: VecMap<crate::substitution_matrix::SubstitutionMatrix>,
     ) -> anyhow::Result<crate::alignment::AlignmentData> {
+        let mut reader_iter = readers.into_iter();
+        let primary_reader = reader_iter.next().ok_or(anyhow!("No reader passed!"))?;
+        let secondary_reader = reader_iter.next();
+
         let mut reader = BPAFReader::new(primary_reader)?;
 
         let queries_old = Result::<Vec<String>, BPAFError>::from_iter(reader.read_query_names())?;
@@ -166,13 +172,13 @@ impl AlignmentFormat for BPAFFormat {
         };
 
         match secondary_reader {
-            Some(second_reader) => {
+            Some(mut second_reader) => {
                 if target_store.sequence_count() > 0 || query_store.sequence_count() > 0 {
                     eprintln!("BPAF already contains sequence data, extending with FASTA data...");
                 }
 
                 fasta::parse_fasta_file(
-                    second_reader,
+                    &mut second_reader,
                     &targets_new,
                     &queries_new,
                     &mut target_store,

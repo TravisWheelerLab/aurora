@@ -16,20 +16,16 @@ use std::sync::Arc;
 pub struct CAFFormat {}
 
 impl AlignmentFormat for CAFFormat {
-    fn format_check(
-        primary_reader: &mut impl SeekableReader,
-        secondary_reader: Option<&mut impl SeekableReader>,
-    ) -> anyhow::Result<FormatCheck> {
-        if secondary_reader.is_some() {
+    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck> {
+        if readers.len() != 1 {
             return Ok(FormatCheck::Invalid(
-                "CAF format doesn't require a second file!".to_string(),
+                "CAF format only requires one file is passed!".to_string(),
             ));
         }
 
-        let first_line = read_non_empty_lines(primary_reader).next();
-
-        if let Some(Result::Ok((_line_num, line))) = first_line {
-            let tokens: Vec<&str> = line.split(',').collect();
+        let mut first_line = String::new();
+        if let Ok(_) = readers[0].read_line(&mut first_line) {
+            let tokens: Vec<&str> = first_line.split(',').collect();
 
             if tokens.len() >= 18 {
                 Ok(FormatCheck::Valid)
@@ -46,9 +42,8 @@ impl AlignmentFormat for CAFFormat {
         }
     }
 
-    fn read(
-        primary_reader: &mut impl SeekableReader,
-        _secondary_reader: Option<&mut impl SeekableReader>,
+    fn read<T: SeekableReader>(
+        readers: Vec<T>,
         substitution_matrices: VecMap<crate::substitution_matrix::SubstitutionMatrix>,
     ) -> anyhow::Result<crate::alignment::AlignmentData> {
         // Robert's notes on CAF:
@@ -100,6 +95,11 @@ impl AlignmentFormat for CAFFormat {
         let mut target_store: SequenceStore = SequenceStore::new();
         let mut query_store: SequenceStore = SequenceStore::new();
         query_lengths.insert(0, 0);
+
+        let primary_reader = readers
+            .into_iter()
+            .next()
+            .ok_or(anyhow!("No reader passed!"))?;
 
         read_non_empty_lines(primary_reader).try_for_each(|line_unchecked| {
             let (line_num, line) = line_unchecked?;

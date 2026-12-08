@@ -1,5 +1,8 @@
-use crate::alignment::{AlignmentData, TandemRepeat};
-use anyhow::{Context, Result};
+use crate::{
+    alignment::{AlignmentData, TandemRepeat},
+    formats::{FormatCheck, SimpleRepeatFormat},
+};
+use anyhow::{Context, Ok, Result};
 use serde::Deserialize;
 use std::io::{BufReader, Read};
 
@@ -18,6 +21,55 @@ struct UltraRecord {
     pub consensus: String,
     pub period: usize,
     pub position_score_deltas: Vec<f64>,
+}
+
+pub struct ULTRAFormat {}
+
+impl SimpleRepeatFormat for ULTRAFormat {
+    fn format_check<T: super::SeekableReader>(
+        readers: &mut [T],
+    ) -> anyhow::Result<super::FormatCheck> {
+        if readers.len() != 1 {
+            return Ok(FormatCheck::Invalid(
+                "Expected only 1 file for the ultra format!".to_string(),
+            ));
+        }
+
+        #[derive(Deserialize)]
+        struct EmptyStruct {}
+
+        #[derive(Deserialize)]
+        struct DummyUltraJson {
+            repeats: Vec<EmptyStruct>,
+        }
+
+        match serde_json::from_reader(&mut readers[0]) {
+            Result::Ok(DummyUltraJson { repeats }) => {
+                if repeats.len() > 0 {
+                    Ok(FormatCheck::Valid)
+                } else {
+                    Ok(FormatCheck::Invalid("File contains 0 entries!".to_string()))
+                }
+            }
+            Err(val) => Ok(FormatCheck::Invalid(val.to_string())),
+        }
+    }
+
+    fn read<T: super::SeekableReader>(
+        alignment_data: &mut AlignmentData,
+        readers: Vec<T>,
+    ) -> anyhow::Result<()> {
+        let ultra_file = readers
+            .into_iter()
+            .next()
+            .ok_or(anyhow::anyhow!("Unable to read next entry!"))?;
+
+        load_ultra_file(alignment_data, ultra_file)
+    }
+
+    fn name() -> &'static str {
+        "ULTRA"
+    }
 }
 
 pub fn load_ultra_file(alignment_data: &mut AlignmentData, ultra_file: impl Read) -> Result<()> {

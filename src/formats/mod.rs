@@ -19,16 +19,23 @@ pub trait SeekableReader: BufRead + Read + Seek {}
 impl<T: BufRead + Seek + Read> SeekableReader for T {}
 
 pub trait AlignmentFormat {
-    fn format_check(
-        primary_reader: &mut impl SeekableReader,
-        secondary_reader: Option<&mut impl SeekableReader>,
-    ) -> anyhow::Result<FormatCheck>;
+    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck>;
 
-    fn read(
-        primary_reader: &mut impl SeekableReader,
-        secondary_reader: Option<&mut impl SeekableReader>,
+    fn read<T: SeekableReader>(
+        readers: Vec<T>,
         substitution_matrices: VecMap<SubstitutionMatrix>,
     ) -> anyhow::Result<AlignmentData>;
+
+    fn name() -> &'static str;
+}
+
+pub trait SimpleRepeatFormat {
+    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck>;
+
+    fn read<T: SeekableReader>(
+        alignment_data: &mut AlignmentData,
+        readers: Vec<T>,
+    ) -> anyhow::Result<()>;
 
     fn name() -> &'static str;
 }
@@ -73,21 +80,40 @@ fn normalize_alignment_data(alignment_data: &mut AlignmentData) {
 }
 
 macro_rules! _try_formats_helper {
-    ($vec:ident, $reader1:ident, $reader2:ident, $sub_matrix:ident, [$format:ty, $($formats:ty),+]) => {
-        _try_formats_helper!($vec, $reader1, $reader2, $sub_matrix, [$format]);
-        _try_formats_helper!($vec, $reader1, $reader2, $sub_matrix, [$($formats),+]);
+    ($vec:ident, $readers:ident, $sub_matrix:ident, [$format:ty, $($formats:ty),+]) => {
+        _try_formats_helper!($vec, $readers, $sub_matrix, [$format]);
+        _try_formats_helper!($vec, $readers, $sub_matrix, [$($formats),+]);
     };
-    ($vec:ident, $reader1:ident, $reader2:ident, $sub_matrix:ident, [$format:ty]) => {
-        let format_indicator = <$format>::format_check(&mut $reader1, $reader2.as_mut())?;
+    ($vec:ident, $readers:ident, $sub_matrix:ident, [$format:ty]) => {
+        let format_indicator = <$format>::format_check(&mut $readers)?;
 
-        $reader1.seek(SeekFrom::Start(0))?;
-        if let Some(v) = $reader2.as_mut() {
+        for v in $readers.iter_mut() {
             v.seek(SeekFrom::Start(0))?;
         }
 
         match format_indicator {
             FormatCheck::Valid => {
-                return Ok(<$format>::read(&mut $reader1, $reader2.as_mut(), $sub_matrix)?);
+                return <$format>::read($readers, $sub_matrix);
+            },
+            FormatCheck::Invalid(err_msg) => {
+                $vec.push(format!("{} not recognized due to: '{}'", <$format>::name(), err_msg));
+            }
+        }
+    };
+    ($vec:ident, $readers:ident, [$format:ty, $($formats:ty),+], $alignment_data:ident) => {
+        _try_formats_helper!($vec, $readers, $sub_matrix, [$format], $alignment_data);
+        _try_formats_helper!($vec, $readers, $sub_matrix, [$($formats),+], $alignment_data);
+    };
+    ($vec:ident, $readers:ident, [$format:ty], $alignment_data:ident) => {
+        let format_indicator = <$format>::format_check(&mut $readers)?;
+
+        for v in $readers.iter_mut() {
+            v.seek(SeekFrom::Start(0))?;
+        }
+
+        match format_indicator {
+            FormatCheck::Valid => {
+                return <$format>::read(&mut $alignment_data, $readers);
             },
             FormatCheck::Invalid(err_msg) => {
                 $vec.push(format!("{} not recognized due to: '{}'", <$format>::name(), err_msg));
@@ -97,11 +123,20 @@ macro_rules! _try_formats_helper {
 }
 
 macro_rules! try_formats {
-    ($reader1:ident, $reader2:ident, $sub_matrix:ident, [$($formats:ty),+]) => {
+    ($readers:ident, $sub_matrix:ident, [$($formats:ty),+]) => {
     || -> anyhow::Result<AlignmentData> {
         let mut error_vec = Vec::new();
 
-        _try_formats_helper!(error_vec, $reader1, $reader2, $sub_matrix, [$($formats),+]);
+        _try_formats_helper!(error_vec, $readers, $sub_matrix, [$($formats),+]);
+
+        Err(anyhow::anyhow!(format!("Unrecognized format. Details:\n{}", error_vec.join("\n"))))
+    }()
+    };
+    ($readers:ident, [$($formats:ty),+], $alignment_data:ident) => {
+    || -> anyhow::Result<()> {
+        let mut error_vec = Vec::new();
+
+        _try_formats_helper!(error_vec, $readers, [$($formats),+], $alignment_data);
 
         Err(anyhow::anyhow!(format!("Unrecognized format. Details:\n{}", error_vec.join("\n"))))
     }()
@@ -151,23 +186,22 @@ fn validate_alignment_data(alignment_data: &AlignmentData) -> bool {
 }
 
 pub fn load_alignments(
-    primary_file: &impl AsRef<Path>,
-    secondary_file: Option<&impl AsRef<Path>>,
+    annotations: &[impl AsRef<Path>],
+    simple_repeats: &[impl AsRef<Path>],
     matrices: &impl AsRef<Path>,
-    ultra_file: Option<&impl AsRef<Path>>,
 ) -> anyhow::Result<AlignmentData> {
-    let mut primary_reader = BufReader::new(File::open(primary_file.as_ref()).context(format!(
-        "failed to open alignments file: '{}'",
-        primary_file.as_ref().to_str().unwrap_or("?")
-    ))?);
-    let mut secondary_reader = if let Some(v) = secondary_file {
-        Some(BufReader::new(File::open(v.as_ref()).context(format!(
-            "failed to open supplementary alignments file: '{}'",
-            v.as_ref().to_str().unwrap_or("?")
-        ))?))
-    } else {
-        None
-    };
+    let mut readers = annotations
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let file = File::open(p.as_ref()).context(format!(
+                "failed to open alignments file at position {}: '{}'",
+                i + 1,
+                p.as_ref().to_str().unwrap_or("?")
+            ))?;
+            Ok(BufReader::new(file))
+        })
+        .collect::<anyhow::Result<Vec<BufReader<File>>>>()?;
 
     let substitution_matrices: VecMap<SubstitutionMatrix> =
         SubstitutionMatrix::parse(File::open(matrices.as_ref()).context(format!(
@@ -178,20 +212,26 @@ pub fn load_alignments(
         .collect();
 
     let mut alignment_data = try_formats!(
-        primary_reader,
-        secondary_reader,
+        readers,
         substitution_matrices,
         [bpaf::BPAFFormat, caf::CAFFormat, blastxml::BlastXMLFormat]
     )?;
 
-    if let Some(ultra_file) = ultra_file {
-        ultra::load_ultra_file(
-            &mut alignment_data,
-            File::open(ultra_file).context(format!(
-                "failed to open ultra file: '{}'",
-                ultra_file.as_ref().to_str().unwrap_or("?")
-            ))?,
-        )?;
+    if simple_repeats.len() > 0 {
+        let mut sr_readers = simple_repeats
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let file = File::open(p.as_ref()).context(format!(
+                    "failed to open simple repeats file at position {}: '{}'",
+                    i + 1,
+                    p.as_ref().to_str().unwrap_or("?")
+                ))?;
+                Ok(BufReader::new(file))
+            })
+            .collect::<anyhow::Result<Vec<BufReader<File>>>>()?;
+
+        try_formats!(sr_readers, [ultra::ULTRAFormat], alignment_data)?;
     }
     normalize_alignment_data(&mut alignment_data);
 

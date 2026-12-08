@@ -74,17 +74,13 @@ static GLOBAL: Jemalloc = Jemalloc;
 #[command(name = "aurora", version, disable_version_flag = true)]
 #[command(about = "Aurora is a tool that performs biological sequence annotation adjudication.")]
 pub struct AuroraArgs {
-    /// The path to CAF formatted alignments
-    #[arg()]
-    alignments: String,
+    /// The path to formatted alignments, and also an optional library file for sequences.
+    #[arg(short='a', long, num_args = 1..=2, value_name = "path")]
+    alignments: Vec<String>,
 
     /// The path to substitution matrices
-    #[arg()]
+    #[arg(short = 'm', long, value_name = "path")]
     matrices: String,
-
-    /// The path to FASTA formatted sequences, only required for BPAF format.
-    #[arg()]
-    fasta: Option<String>,
 
     /// Display currently installed version of aurora.
     #[arg(long, action = ArgAction::Version)]
@@ -103,8 +99,8 @@ pub struct AuroraArgs {
     pub io_args: IoArgs,
 
     #[command(flatten)]
-    #[clap(next_help_heading = "Ultra options")]
-    pub ultra_args: UltraArgs,
+    #[clap(next_help_heading = "Simple repeat options")]
+    pub simple_repeat_args: SimpleRepeatArgs,
 
     #[command(flatten)]
     #[clap(next_help_heading = "Visualization options")]
@@ -154,7 +150,7 @@ pub struct AnnotationArgs {
     #[arg(
         short = 'J',
         long = "query-jump",
-        default_value = "-127.0",//"-127.0",
+        default_value = "-127.0",
         value_name = "f",
         value_parser = ranged::<f64>(..-1.0),
         allow_negative_numbers = true
@@ -304,7 +300,7 @@ pub struct IoArgs {
     pub output_path: Option<PathBuf>,
     /// Specify path to dump verbose annotations (with all ambiguous annotation options) to.
     /// Defaults to not saving verbose annotations.
-    #[arg(short = 'a', long = "ambiguity-file", value_name = "path")]
+    #[arg(short = 'f', long = "ambiguity-file", value_name = "path")]
     pub ambiguity_path: Option<PathBuf>,
     /// Produce a file that describes the regions
     #[arg(long = "regions", value_name = "path")]
@@ -312,10 +308,10 @@ pub struct IoArgs {
 }
 
 #[derive(Args, Debug, Clone)]
-pub struct UltraArgs {
+pub struct SimpleRepeatArgs {
     /// The path to ULTRA output. Must be ULTRA's JSON output format.
-    #[arg(short = 'U', long = "ultra-file", value_name = "path")]
-    pub ultra_file_path: Option<PathBuf>,
+    #[arg(short = 's', long, value_name = "path", num_args = 0..=2)]
+    pub simple_repeats: Vec<PathBuf>,
 
     /// Don't adjudicate regions that are only made up of tandem repeats
     #[arg(short = 'X', long = "exclude-isolated-tr")]
@@ -367,9 +363,8 @@ fn main() -> Result<()> {
 
     let alignment_data = load_alignments(
         &args.alignments,
-        args.fasta.as_ref(),
+        &args.simple_repeat_args.simple_repeats,
         &args.matrices,
-        args.ultra_args.ultra_file_path.as_ref(),
     )?;
 
     let proximity_groups = ProximityGroup::from_alignment_data(
@@ -378,7 +373,7 @@ fn main() -> Result<()> {
     )
     .into_iter()
     .filter(|g| {
-        if args.ultra_args.exclude_isolated_tandem_repeats {
+        if args.simple_repeat_args.exclude_isolated_tandem_repeats {
             !g.alignments.is_empty()
         } else {
             true

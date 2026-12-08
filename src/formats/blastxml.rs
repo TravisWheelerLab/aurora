@@ -6,7 +6,7 @@ use crate::alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE;
 use crate::formats::{AlignmentFormat, FormatCheck, SeekableReader};
 use crate::sequence_store::SequenceStore;
 use crate::util::VecMap;
-use anyhow::Context;
+use anyhow::{anyhow, Context};
 use quick_xml::de::from_reader;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -126,17 +126,14 @@ fn parse_gapped_sequence_string(seq: &str) -> Result<Vec<u8>, anyhow::Error> {
 }
 
 impl AlignmentFormat for BlastXMLFormat {
-    fn format_check(
-        primary_reader: &mut impl SeekableReader,
-        secondary_reader: Option<&mut impl SeekableReader>,
-    ) -> anyhow::Result<FormatCheck> {
-        if secondary_reader.is_some() {
+    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck> {
+        if readers.len() != 1 {
             return Ok(FormatCheck::Invalid(
                 "BLAST_XML format doesn't require a second file!".to_string(),
             ));
         }
 
-        let blast_output: Result<BlastOutputValidator, _> = from_reader(primary_reader);
+        let blast_output: Result<BlastOutputValidator, _> = from_reader(&mut readers[0]);
 
         match blast_output {
             Ok(_) => Ok(FormatCheck::Valid),
@@ -144,11 +141,15 @@ impl AlignmentFormat for BlastXMLFormat {
         }
     }
 
-    fn read(
-        primary_reader: &mut impl SeekableReader,
-        _secondary_reader: Option<&mut impl SeekableReader>,
+    fn read<T: SeekableReader>(
+        readers: Vec<T>,
         substitution_matrices: crate::util::VecMap<crate::substitution_matrix::SubstitutionMatrix>,
     ) -> anyhow::Result<crate::alignment::AlignmentData> {
+        let primary_reader = readers
+            .into_iter()
+            .next()
+            .ok_or(anyhow!("No reader passed!"))?;
+
         let BlastOutput::BlastOutputTag { params, iterations } = from_reader(primary_reader)?;
 
         let mut target_groups: Vec<TargetGroup> = vec![];
