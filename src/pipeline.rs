@@ -226,7 +226,11 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
         }
     }
 
-    confidence(&mut confidence_matrix);
+    confidence(
+        &mut confidence_matrix,
+        proximity_group.alignments,
+        annot_args.score_window_size,
+    );
 
     if let Some(viz_writer) = region_viz_writer.as_mut() {
         if args.visualization_args.debug {
