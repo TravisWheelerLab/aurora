@@ -1,4 +1,4 @@
-use itertools::{izip, Itertools};
+use itertools::Itertools;
 
 use crate::{
     alignment::Alignment,
@@ -15,13 +15,18 @@ fn iterate_match_lengths<'a>(
     let mut alignment_iterators = alignments
         .iter()
         .map(|v| {
+            let mut prior_tgt_gap = 0;
+
             v.query_aligned_sequence()
                 .zip(v.target_aligned_sequence())
-                .filter_map(|(q, t)| {
+                .filter_map(move |(q, t)| {
                     if matches!(t, GAP_EXTEND_DIGITAL | GAP_OPEN_DIGITAL) {
+                        prior_tgt_gap += 1;
                         None
                     } else {
-                        Some(q)
+                        let val = (prior_tgt_gap, q);
+                        prior_tgt_gap = 0;
+                        Some(val)
                     }
                 })
         })
@@ -106,6 +111,7 @@ fn iterate_match_lengths<'a>(
             prior_row_sorted_index[row] = Some(i);
         }
 
+        println!("{:?}->{:?}", next_valid_rows, new_suffix_lengths);
         (next_valid_rows, new_suffix_lengths)
     })
 }
@@ -152,7 +158,6 @@ fn windowed_weights<'a>(
             for (&r2, &suffix_len) in ordered_rows.iter().skip(1).zip(suffix_lengths.iter()) {
                 if suffix_len >= window_length {
                     row_ids[r2] = counts.len() - 1;
-                    *counts.last_mut().unwrap() += 1;
                 } else {
                     row_ids[r2] = counts.len();
                     counts.push(1);
@@ -169,12 +174,19 @@ fn windowed_weights<'a>(
                         if row_ids[ali_idx] == 0 {
                             panic!("Should never happen!");
                         }
-                        counts[row_ids[ali_idx]]
+                        if counts[row_ids[ali_idx]] > 0 {
+                            counts[row_ids[ali_idx]] -= 1;
+                            1
+                        } else {
+                            0
+                        }
                     } else {
                         1
                     }
                 })
                 .collect_vec();
+
+            println!("{:?}", final_counts);
 
             final_counts
         } else {
@@ -185,14 +197,27 @@ fn windowed_weights<'a>(
 
 /// Convert a matrix of alignment scores to a matrix of confidences by normalizing each row's scores to add to 1.
 pub fn confidence(matrix: &mut Matrix<f64>, alignments: &[Alignment], window_size: usize) {
-    for (col_idx, row_counts) in
+    /*for (col_idx, row_counts) in
         windowed_weights(&matrix.def.active_rows_by_col, alignments, window_size).enumerate()
     {
         let mut col_total = 0.0;
 
         for (score, weight) in matrix.col_slice_mut(col_idx).iter_mut().zip(row_counts) {
-            *score = (weight as f64) * (*score).exp2();
-            col_total += *score;
+            *score = (weight.max(1) as f64) * (*score).exp2();
+            col_total += (weight as f64) * *score;
+        }
+
+        for score in matrix.col_slice_mut(col_idx).iter_mut() {
+            *score /= col_total;
+            debug_assert!(!score.is_nan());
+        }
+    }*/
+    for col_idx in 0..matrix.num_cols() {
+        let mut col_total = 0.0;
+
+        for score in matrix.col_slice_mut(col_idx).iter_mut() {
+            *score = (*score).exp2();
+            col_total = f64::max(col_total, *score);
         }
 
         for score in matrix.col_slice_mut(col_idx).iter_mut() {
