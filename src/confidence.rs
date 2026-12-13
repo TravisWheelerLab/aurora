@@ -1,12 +1,6 @@
-use itertools::Itertools;
+use crate::matrix::Matrix;
 
-use crate::{
-    alignment::Alignment,
-    alphabet::{GAP_EXTEND_DIGITAL, GAP_OPEN_DIGITAL},
-    matrix::Matrix,
-    segments::unique_merging_iterator,
-};
-
+/*
 fn iterate_match_lengths<'a>(
     rows_by_col: &'a [Vec<usize>],
     alignments: &'a [Alignment],
@@ -193,10 +187,10 @@ fn windowed_weights<'a>(
             vec![1]
         }
     })
-}
+}*/
 
 /// Convert a matrix of alignment scores to a matrix of confidences by normalizing each row's scores to add to 1.
-pub fn confidence(matrix: &mut Matrix<f64>, alignments: &[Alignment], window_size: usize) {
+pub fn confidence(matrix: &mut Matrix<f64>) {
     /*for (col_idx, row_counts) in
         windowed_weights(&matrix.def.active_rows_by_col, alignments, window_size).enumerate()
     {
