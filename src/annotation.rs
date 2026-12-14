@@ -134,10 +134,10 @@ impl AmbiguousAnnotation {
     pub fn line(&self, widths: &LineWidths, simplify: bool) -> String {
         let [ts, te, qn, qs, qe, strand, k80] = get_strings(&self.annotations, simplify);
         format!(
-            "{:w0$} {:w1$} {:w2$} {:w3$} {:w4$} {:w5$} {:w6$} {:w7$} {:4.3} {:w8$} {:w9$} {}",
+            "{:w0$}\t{:w1$}\t{:w2$}\t{:w3$}\t{:w4$}\t{:w5$}\t{:w6$}\t{:w7$}\t{:4.3}\t{:w8$}\t{:w9$}\t{}",
             self.annotations.len(),
-            // Remove spaces as it breaks the format...
-            self.target_name.replace(" ", "-"),
+            // Remove tabs as it breaks the format...
+            self.target_name.replace("\t", " "),
             ts,
             te,
             qn,
