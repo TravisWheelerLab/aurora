@@ -184,7 +184,6 @@ impl AlignmentFormat for CAFFormat {
                 Strand::Reverse => {
                     query_lengths.insert(query_id, query_start + query_remaining);
                 }
-                Strand::Unset => panic!(),
             }
             let substitution_matrix_id = substitution_matrices
                 .key_by_name(&substitution_matrix_name)

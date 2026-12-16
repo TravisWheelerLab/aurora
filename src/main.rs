@@ -46,7 +46,10 @@ use std::{
 use chunks::ProximityGroup;
 
 use anyhow::{Context, Ok, Result};
-use clap::{ArgAction, Args, Parser};
+use clap::{
+    ArgAction::{self, Append},
+    Args, Parser,
+};
 use itertools::Itertools;
 use rayon::prelude::*;
 use std::str::FromStr;
@@ -75,7 +78,7 @@ static GLOBAL: Jemalloc = Jemalloc;
 #[command(about = "Aurora is a tool that performs biological sequence annotation adjudication.")]
 pub struct AuroraArgs {
     /// The path to formatted alignments, and also an optional library file for sequences.
-    #[arg(required=true, short='a', long, num_args = 1..=2, value_name = "path")]
+    #[arg(required=true, num_args = 1.., value_name = "path")]
     alignments: Vec<String>,
 
     /// The path to substitution matrices
@@ -97,10 +100,6 @@ pub struct AuroraArgs {
     #[command(flatten)]
     #[clap(next_help_heading = "File I/O options")]
     pub io_args: IoArgs,
-
-    #[command(flatten)]
-    #[clap(next_help_heading = "Simple repeat options")]
-    pub simple_repeat_args: SimpleRepeatArgs,
 
     #[command(flatten)]
     #[clap(next_help_heading = "Visualization options")]
@@ -305,17 +304,6 @@ pub struct IoArgs {
     /// Produce a file that describes the regions
     #[arg(long = "regions", value_name = "path")]
     pub regions_path: Option<PathBuf>,
-}
-
-#[derive(Args, Debug, Clone)]
-pub struct SimpleRepeatArgs {
-    /// The path to simple repeat annotations. May also include a path to a sequence library if format provided doesn't include sequences.
-    #[arg(short = 's', long, value_name = "path", num_args = 0..=2)]
-    pub simple_repeats: Vec<PathBuf>,
-
-    /// Don't adjudicate regions that are only made up of simple or tandem repeats
-    #[arg(short = 'X', long = "exclude-isolated-sr")]
-    pub exclude_isolated_simple_repeats: bool,
 }
 
 #[derive(Args, Debug, Clone, Default)]

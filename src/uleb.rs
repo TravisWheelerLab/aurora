@@ -123,6 +123,11 @@ impl From<CigarSegment> for i64 {
     }
 }
 
+pub struct CigarLengths {
+    pub target_length: usize,
+    pub query_length: usize,
+}
+
 impl Cigar {
     pub fn iter(&self) -> impl Iterator<Item = CigarSegment> + '_ {
         CigarIterator {
@@ -136,6 +141,30 @@ impl Cigar {
 
     pub fn capacity(&self) -> usize {
         self.0 .0.capacity()
+    }
+
+    pub fn get_lengths(&self) -> CigarLengths {
+        let mut lengths = CigarLengths {
+            target_length: 0,
+            query_length: 0,
+        };
+
+        for v in self.iter() {
+            match v {
+                CigarSegment::Aligned(s) => {
+                    lengths.target_length += s as usize;
+                    lengths.query_length += s as usize;
+                }
+                CigarSegment::QueryGap(s) => {
+                    lengths.target_length += s as usize;
+                }
+                CigarSegment::TargetGap(s) => {
+                    lengths.query_length += s as usize;
+                }
+            }
+        }
+
+        lengths
     }
 }
 

@@ -11,17 +11,16 @@ use crate::alphabet::{
     NucleotideAlignmentType, NucleotideByteUtils, A_DIGITAL, C_DIGITAL, GAP_EXTEND_DIGITAL,
     GAP_OPEN_DIGITAL, G_DIGITAL, NUCLEOTIDE_TO_COMPLEMENT, T_DIGITAL,
 };
-use crate::sequence_store::SequenceIndex;
+use crate::sequence_store::{SequenceIndex, SequenceStore};
 use crate::substitution_matrix::SubstitutionMatrix;
 use crate::uleb::{Cigar, CigarSegment};
 use crate::util::{StrSliceExt, VecMap};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strand {
+    #[default]
     Forward,
     Reverse,
-    #[default]
-    Unset,
 }
 
 impl Strand {
@@ -48,7 +47,6 @@ impl fmt::Display for Strand {
         match self {
             Strand::Forward => write!(f, "+"),
             Strand::Reverse => write!(f, "-"),
-            Strand::Unset => write!(f, "?"),
         }
     }
 }
@@ -88,7 +86,7 @@ pub struct Alignment {
     pub id: usize,
     pub query_id: usize,
     pub substitution_matrix_id: usize,
-    pub wrap_on_query: bool,
+    pub wrap_query_past: Option<usize>,
 }
 
 struct AlignmentIterator<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> {
@@ -101,6 +99,7 @@ struct AlignmentIterator<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegmen
     cigar_steps: usize,
     offset: usize,
     end_offset: usize,
+    wrap_around_at: usize,
 }
 
 impl<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool>
@@ -113,6 +112,7 @@ impl<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool>
         gap_check: F,
         offset: usize,
         end_offset: usize,
+        wrap_around_at: Option<usize>,
     ) -> Self {
         Self {
             cigar_seq: cigar,
@@ -124,6 +124,7 @@ impl<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool>
             cigar_steps: 0,
             offset: offset,
             end_offset: end_offset,
+            wrap_around_at: wrap_around_at.unwrap_or(seq.len()),
         }
     }
 }
@@ -159,9 +160,9 @@ impl<I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> Iterator
             let c = if self.reverse {
                 // Return reverse complement and reverse.
                 NUCLEOTIDE_TO_COMPLEMENT
-                    [self.seq[(self.end_offset - (self.offset + 1)) % self.seq.len()] as usize]
+                    [self.seq[(self.end_offset - (self.offset + 1)) % self.wrap_around_at] as usize]
             } else {
-                self.seq[self.offset % self.seq.len()]
+                self.seq[self.offset % self.wrap_around_at]
             };
             self.offset += 1;
             c
@@ -288,7 +289,7 @@ impl Alignment {
             id: 0,
             query_id: 0,
             substitution_matrix_id: 0,
-            wrap_on_query: false,
+            wrap_query_past: None,
         }
     }
 
@@ -302,6 +303,7 @@ impl Alignment {
             |v| matches!(v, CigarSegment::TargetGap(_)),
             self.target_start - offset,
             self.target_end + 1 - offset,
+            None,
         )
     }
 
@@ -321,6 +323,7 @@ impl Alignment {
             |v| matches!(v, CigarSegment::QueryGap(_)),
             start - offset,
             end + 1 - offset,
+            self.wrap_query_past.map(|v| v + 1 - offset),
         )
     }
 
@@ -329,7 +332,6 @@ impl Alignment {
         let is_forward = match self.strand {
             Strand::Forward => true,
             Strand::Reverse => false,
-            Strand::Unset => panic!("Strand is not set!"),
         };
 
         let query_skip_count = if is_forward {
@@ -503,25 +505,14 @@ impl Serialize for Alignment {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct TandemRepeat {
-    pub id: usize,
-    pub target_start: usize,
-    pub target_end: usize,
-    pub consensus_pattern: String,
-    pub period: usize,
-    pub scores: Vec<f64>,
-}
-
 /// A group of alignments that share
 /// the same target sequence
 #[allow(dead_code)]
 pub struct TargetGroup {
     pub target_id: usize,
-    pub target_start: usize,
-    pub target_end: usize,
+    target_start: usize,
+    target_end: usize,
     pub alignments: Vec<Alignment>,
-    pub tandem_repeats: Vec<TandemRepeat>,
 }
 
 /// This holds all input alignments along
@@ -531,10 +522,217 @@ pub struct AlignmentData {
     pub target_groups: Vec<TargetGroup>,
     pub target_name_map: VecMap<String>,
     pub query_name_map: VecMap<String>,
-    pub query_lengths: HashMap<usize, usize>,
     pub substitution_matrices: VecMap<SubstitutionMatrix>,
     pub target_sequences: SequenceIndex,
     pub query_sequences: SequenceIndex,
+}
+
+#[derive(Default)]
+pub struct AlignmentInfo<'a> {
+    pub query_name: &'a str,
+    pub target_name: &'a str,
+    pub matrix_name: &'a str,
+    pub cigar: Cigar,
+    pub target_start: usize,
+    pub query_start: usize,
+    pub strand: Strand,
+    pub wrap_query_past: Option<usize>,
+}
+
+pub struct AlignmentDataBuilder {
+    target_groups: Vec<TargetGroup>,
+    target_name_map: VecMap<String>,
+    query_name_map: VecMap<String>,
+    substitution_matrices: VecMap<SubstitutionMatrix>,
+    target_sequences: SequenceStore,
+    query_sequences: SequenceStore,
+}
+
+impl AlignmentDataBuilder {
+    pub fn new() -> Self {
+        Self {
+            target_groups: Vec::new(),
+            target_name_map: VecMap::new(),
+            query_name_map: vec!["skip".to_string()].into_iter().collect(),
+            substitution_matrices: VecMap::new(),
+            target_sequences: SequenceStore::new(),
+            query_sequences: SequenceStore::new(),
+        }
+    }
+
+    pub fn add_target_sequence(&mut self, name: &str, start: usize, sequence: &[u8]) {
+        let target_id = self.target_name_map.insert(name.to_string());
+        if target_id > self.target_groups.len() {
+            self.target_groups.push(TargetGroup {
+                target_id,
+                target_start: 0,
+                target_end: 0,
+                alignments: Vec::new(),
+            });
+        }
+        self.target_sequences
+            .add_sequence(target_id, start, sequence);
+    }
+
+    pub fn add_query_sequence(
+        &mut self,
+        name: &str,
+        start: usize,
+        sequence: &[u8],
+    ) -> anyhow::Result<()> {
+        if name == "skip" {
+            return anyhow::Result::Err(anyhow::anyhow!(
+                "Query sequence can't be named reserved name 'skip'!"
+            ));
+        }
+
+        let query_id = self.query_name_map.insert(name.to_string());
+        self.query_sequences.add_sequence(query_id, start, sequence);
+
+        Ok(())
+    }
+
+    pub fn add_substitution_matrix(&mut self, matrix: SubstitutionMatrix) {
+        self.substitution_matrices.insert(matrix);
+    }
+
+    pub fn add_alignment(&mut self, alignment_info: AlignmentInfo) -> anyhow::Result<()> {
+        let target_id = self
+            .target_name_map
+            .insert(alignment_info.target_name.to_string());
+        let query_id = self
+            .query_name_map
+            .insert(alignment_info.query_name.to_string());
+        let substitution_matrix_id = self
+            .substitution_matrices
+            .key_by_name(alignment_info.matrix_name)
+            .ok_or(anyhow::anyhow!(
+                "Could not find substitution matrix with name '{}'.",
+                alignment_info.matrix_name
+            ))?;
+
+        let lengths = alignment_info.cigar.get_lengths();
+
+        if lengths.target_length < 1 {
+            return Err(anyhow::anyhow!("Target alignment has length of 0!"));
+        }
+        if lengths.query_length < 1 {
+            return Err(anyhow::anyhow!("Query alignment has length of 0!"));
+        }
+
+        if alignment_info
+            .wrap_query_past
+            .map(|v| v <= alignment_info.query_start)
+            .unwrap_or(false)
+        {
+            return Err(anyhow::anyhow!("Query wraparound value is invalid!"));
+        }
+
+        let query_low = alignment_info.query_start;
+        let query_high = alignment_info.query_start + lengths.query_length - 1;
+
+        let (query_start, query_end) = match alignment_info.strand {
+            Strand::Forward => (query_low, query_high),
+            Strand::Reverse => (query_high, query_low),
+        };
+
+        self.target_groups[target_id].alignments.push(Alignment {
+            sequence: AlignmentSequence {
+                target_seq: Arc::default(),
+                query_seq: Arc::default(),
+                cigar: alignment_info.cigar,
+            },
+            target_start: alignment_info.target_start,
+            target_end: alignment_info.target_start + lengths.target_length - 1,
+            query_start,
+            query_end,
+            strand: alignment_info.strand,
+            id: 0,
+            query_id,
+            substitution_matrix_id,
+            wrap_query_past: alignment_info.wrap_query_past,
+        });
+
+        Ok(())
+    }
+}
+
+impl TryFrom<AlignmentDataBuilder> for AlignmentData {
+    type Error = anyhow::Error;
+
+    fn try_from(value: AlignmentDataBuilder) -> Result<Self, Self::Error> {
+        let mut next_id = 1;
+
+        let mut target_groups = value.target_groups;
+        let target_sequence_index = value.target_sequences.into_index();
+        let query_seqeunce_index = value.query_sequences.into_index();
+        let target_name_map = value.target_name_map;
+        let query_name_map = value.query_name_map;
+
+        for group in target_groups.iter_mut() {
+            group
+                .alignments
+                .sort_by(|a, b| a.target_start.cmp(&b.target_start));
+
+            for al in group.alignments.iter_mut() {
+                al.id = next_id;
+
+                al.sequence.target_seq = target_sequence_index
+                    .find(group.target_id, al.target_start, al.target_end)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Target sequence data covering {} from {}-{} not found",
+                            target_name_map.get(group.target_id),
+                            al.target_start,
+                            al.target_end,
+                        )
+                    })?;
+
+                let (q_start, q_end) = al.ordered_query_range();
+                let (request_q_start, request_q_end) = if let Some(q_past) = al.wrap_query_past {
+                    (1, q_past)
+                } else {
+                    (q_start, q_end)
+                };
+
+                al.sequence.query_seq = target_sequence_index
+                    .find(al.query_id, request_q_start, request_q_end)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Query sequence data covering {} from {}-{} not found",
+                            query_name_map.get(al.query_id),
+                            request_q_start,
+                            request_q_end,
+                        )
+                    })?;
+
+                next_id += 1;
+            }
+
+            group.target_start = group
+                .alignments
+                .iter()
+                .map(|v| v.target_start)
+                .min()
+                .expect("Empty target group!");
+
+            group.target_end = group
+                .alignments
+                .iter()
+                .map(|v| v.target_end)
+                .max()
+                .expect("Empty target group!")
+        }
+
+        Ok(AlignmentData {
+            target_groups,
+            target_name_map,
+            query_name_map,
+            substitution_matrices: value.substitution_matrices,
+            target_sequences: target_sequence_index,
+            query_sequences: query_seqeunce_index,
+        })
+    }
 }
 
 impl AlignmentData {
@@ -546,7 +744,6 @@ impl AlignmentData {
             .map(|a| a.sequence.cigar.capacity() + std::mem::size_of::<Alignment>())
             .sum::<usize>()
             + self.substitution_matrices.capacity() * std::mem::size_of::<SubstitutionMatrix>()
-            + self.query_lengths.capacity() * std::mem::size_of::<usize>()
             + self.query_name_map.capacity() * std::mem::size_of::<String>()
             + self
                 .query_name_map

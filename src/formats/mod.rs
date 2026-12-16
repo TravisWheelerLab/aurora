@@ -4,6 +4,7 @@ mod caf;
 mod fasta;
 mod ultra;
 
+use crate::alignment::AlignmentDataBuilder;
 use crate::{alignment::AlignmentData, substitution_matrix::SubstitutionMatrix, util::VecMap};
 use anyhow::{self, Context};
 use std::fs::File;
@@ -11,7 +12,8 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub enum FormatCheck {
-    Valid,
+    // The priority...
+    Valid(i64),
     Invalid(String),
 }
 
@@ -19,64 +21,14 @@ pub trait SeekableReader: BufRead + Read + Seek {}
 impl<T: BufRead + Seek + Read> SeekableReader for T {}
 
 pub trait AlignmentFormat {
-    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck>;
+    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck>;
 
     fn read<T: SeekableReader>(
-        readers: Vec<T>,
-        substitution_matrices: VecMap<SubstitutionMatrix>,
-    ) -> anyhow::Result<AlignmentData>;
-
-    fn name() -> &'static str;
-}
-
-pub trait SimpleRepeatFormat {
-    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck>;
-
-    fn read<T: SeekableReader>(
-        alignment_data: &mut AlignmentData,
-        readers: Vec<T>,
+        reader: &mut T,
+        alignment_builder: &mut AlignmentDataBuilder,
     ) -> anyhow::Result<()>;
 
     fn name() -> &'static str;
-}
-
-fn normalize_alignment_data(alignment_data: &mut AlignmentData) {
-    // Sort all entries...
-    let mut next_id = 1;
-
-    alignment_data.target_groups.iter_mut().for_each(|g| {
-        g.alignments
-            .sort_by(|a, b| a.target_start.cmp(&b.target_start));
-
-        g.alignments.iter_mut().for_each(|v| {
-            v.id = next_id;
-            next_id += 1;
-        });
-
-        g.tandem_repeats
-            .sort_by(|a, b| a.target_start.cmp(&b.target_start));
-
-        g.tandem_repeats.iter_mut().for_each(|v| {
-            v.id = next_id;
-            next_id += 1;
-        });
-
-        g.target_start = g
-            .alignments
-            .iter()
-            .map(|v| v.target_start)
-            .chain(g.tandem_repeats.iter().map(|v| v.target_start))
-            .min()
-            .expect("Empty target group!");
-
-        g.target_end = g
-            .alignments
-            .iter()
-            .map(|v| v.target_end)
-            .chain(g.tandem_repeats.iter().map(|v| v.target_end))
-            .max()
-            .expect("Empty target group!")
-    });
 }
 
 macro_rules! _try_formats_helper {
