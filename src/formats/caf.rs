@@ -1,30 +1,21 @@
 use crate::alignment::{
-    digital_nucleotides_to_original_sequences, Alignment, AlignmentData, AlignmentSequence,
-    RawSequences, Strand, TargetGroup,
+    digital_nucleotides_to_original_sequences, AlignmentDataBuilder, AlignmentInfo, RawSequences,
+    Strand,
 };
 use crate::alphabet::{
     DASH_UTF8, FORWARD_SLASH_UTF8, GAP_EXTEND_DIGITAL, GAP_OPEN_DIGITAL, NUCLEOTIDE_ALPHABET_UTF8,
     PLUS_UTF8, UTF8_TO_DIGITAL_NUCLEOTIDE,
 };
 use crate::formats::{AlignmentFormat, FormatCheck, SeekableReader};
-use crate::sequence_store::SequenceStore;
-use crate::util::{read_non_empty_lines, VecMap};
+use crate::util::read_non_empty_lines;
 use anyhow::{anyhow, Context};
-use std::collections::HashMap;
-use std::sync::Arc;
 
 pub struct CAFFormat {}
 
 impl AlignmentFormat for CAFFormat {
-    fn format_check<T: SeekableReader>(readers: &mut [T]) -> anyhow::Result<FormatCheck> {
-        if readers.len() != 1 {
-            return Ok(FormatCheck::Invalid(
-                "CAF format only requires one file is passed!".to_string(),
-            ));
-        }
-
+    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck> {
         let mut first_line = String::new();
-        if let Ok(_) = readers[0].read_line(&mut first_line) {
+        if let Ok(_) = reader.read_line(&mut first_line) {
             let tokens: Vec<&str> = first_line.split(',').collect();
 
             if tokens.len() >= 18 {
@@ -43,9 +34,9 @@ impl AlignmentFormat for CAFFormat {
     }
 
     fn read<T: SeekableReader>(
-        readers: Vec<T>,
-        substitution_matrices: VecMap<crate::substitution_matrix::SubstitutionMatrix>,
-    ) -> anyhow::Result<crate::alignment::AlignmentData> {
+        reader: T,
+        alignment_builder: &mut AlignmentDataBuilder,
+    ) -> anyhow::Result<()> {
         // Robert's notes on CAF:
         //   0: score - bit, raw, complexity adjusted or evalue.
         //   1: Percent Substitution - Percent of mismatched non-gap characters in the alignment
@@ -88,20 +79,7 @@ impl AlignmentFormat for CAFFormat {
         //   16: ACCT/GGA/TCT/CGTGGCCT/CGGGGGTTGGGGACCCCTG
         //   17: 14p41g.matrix
 
-        let mut target_groups: Vec<TargetGroup> = vec![];
-        let mut target_name_map: VecMap<String> = VecMap::new();
-        let mut query_name_map: VecMap<String> = vec!["skip".to_string()].into_iter().collect();
-        let mut query_lengths: HashMap<usize, usize> = HashMap::new();
-        let mut target_store: SequenceStore = SequenceStore::new();
-        let mut query_store: SequenceStore = SequenceStore::new();
-        query_lengths.insert(0, 0);
-
-        let primary_reader = readers
-            .into_iter()
-            .next()
-            .ok_or(anyhow!("No reader passed!"))?;
-
-        read_non_empty_lines(primary_reader).try_for_each(|line_unchecked| {
+        read_non_empty_lines(reader).try_for_each(|line_unchecked| {
             let (line_num, line) = line_unchecked?;
 
             let error_msg =
@@ -161,92 +139,24 @@ impl AlignmentFormat for CAFFormat {
 
             let substitution_matrix_name = tokens[17].to_string();
 
-            let target_id = target_name_map.insert(target_name);
-            let target_group = match target_groups.get_mut(target_id) {
-                Some(group) => group,
-                None => {
-                    target_groups.push(TargetGroup {
-                        target_id,
-                        target_start,
-                        target_end,
-                        alignments: vec![],
-                        tandem_repeats: vec![],
-                    });
-                    target_groups.last_mut().unwrap()
-                }
-            };
+            alignment_builder.add_target_sequence(&target_name, target_start, &target_seq)?;
+            alignment_builder.add_query_sequence(&query_name, query_start, &query_seq)?;
 
-            let query_id = query_name_map.insert(query_name);
-            match strand {
-                Strand::Forward => {
-                    query_lengths.insert(query_id, query_end + query_remaining);
-                }
-                Strand::Reverse => {
-                    query_lengths.insert(query_id, query_start + query_remaining);
-                }
-            }
-            let substitution_matrix_id = substitution_matrices
-                .key_by_name(&substitution_matrix_name)
-                .with_context(error_msg_str(
-                    format!("unknown substitution matrix '{}'", substitution_matrix_name),
-                    17,
-                ))?;
-
-            target_store.add_sequence(target_id, target_start, &target_seq);
-            query_store.add_sequence(query_id, query_start.min(query_end), &query_seq);
-
-            target_group.target_start = target_group.target_start.min(target_start);
-            target_group.target_end = target_group.target_end.max(target_end);
-            target_group.alignments.push(Alignment {
-                sequence: AlignmentSequence {
-                    target_seq: Arc::default(),
-                    query_seq: Arc::default(),
-                    cigar,
-                }, // Run a second loop to resolve this...
+            alignment_builder.add_alignment(AlignmentInfo {
+                query_name: &query_name,
+                target_name: &target_name,
+                matrix_name: &substitution_matrix_name,
+                cigar,
                 target_start,
-                target_end,
                 query_start,
-                query_end,
                 strand,
-                id: 0, // We fix this later, we don't know if these are sorted yet...
-                query_id,
-                substitution_matrix_id,
-                wrap_on_query: false,
-            });
+                wrap_query_past: None,
+            })?;
 
             Ok(())
         })?;
 
-        // Convert stores to indexes for lookup...
-        let target_sequences = target_store.into_index();
-        let query_sequences = query_store.into_index();
-
-        // Get alignment references for every sequence...
-        for group in target_groups.iter_mut() {
-            let target_id = group.target_id;
-            for al in group.alignments.iter_mut() {
-                let (q_start, q_end) = al.ordered_query_range();
-                let t_start = al.target_start;
-                let t_end = al.target_end;
-
-                al.sequence.target_seq = target_sequences
-                    .find(target_id, t_start, t_end)
-                    .ok_or(anyhow!("Unable to find needed target sequence!"))?;
-                al.sequence.query_seq = query_sequences
-                    .find(al.query_id, q_start, q_end)
-                    .ok_or(anyhow!("Unable to find needed query sequence!"))?;
-            }
-        }
-
-        Ok(AlignmentData {
-            target_groups,
-            target_name_map,
-            query_name_map,
-            query_lengths,
-            substitution_matrices,
-            target_sequences,
-            query_sequences,
-        })
+        Ok(())
     }
 
     fn name() -> &'static str {

@@ -77,9 +77,9 @@ static GLOBAL: Jemalloc = Jemalloc;
 #[command(name = "aurora", version, disable_version_flag = true)]
 #[command(about = "Aurora is a tool that performs biological sequence annotation adjudication.")]
 pub struct AuroraArgs {
-    /// The path to formatted alignments, and also an optional library file for sequences.
-    #[arg(required=true, num_args = 1.., value_name = "path")]
-    alignments: Vec<String>,
+    /// The path to input files, including annotations and also sequences.
+    #[arg(required=true, short="i", long, num_args = 1.., value_name = "path")]
+    input: Vec<String>,
 
     /// The path to substitution matrices
     #[arg(short = 'm', long, value_name = "path")]
@@ -299,7 +299,7 @@ pub struct IoArgs {
     pub output_path: Option<PathBuf>,
     /// Specify path to dump verbose annotations (with all ambiguous annotation options) to.
     /// Defaults to not saving verbose annotations.
-    #[arg(short = 'f', long = "ambiguity-file", value_name = "path")]
+    #[arg(short = 'a', long = "ambiguity-file", value_name = "path")]
     pub ambiguity_path: Option<PathBuf>,
     /// Produce a file that describes the regions
     #[arg(long = "regions", value_name = "path")]

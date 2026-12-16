@@ -13,7 +13,7 @@ use std::path::Path;
 
 pub enum FormatCheck {
     // The priority...
-    Valid(i64),
+    Valid,
     Invalid(String),
 }
 
@@ -24,7 +24,7 @@ pub trait AlignmentFormat {
     fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck>;
 
     fn read<T: SeekableReader>(
-        reader: &mut T,
+        reader: T,
         alignment_builder: &mut AlignmentDataBuilder,
     ) -> anyhow::Result<()>;
 
@@ -32,40 +32,18 @@ pub trait AlignmentFormat {
 }
 
 macro_rules! _try_formats_helper {
-    ($vec:ident, $readers:ident, $sub_matrix:ident, [$format:ty, $($formats:ty),+]) => {
-        _try_formats_helper!($vec, $readers, $sub_matrix, [$format]);
-        _try_formats_helper!($vec, $readers, $sub_matrix, [$($formats),+]);
+    ($vec:ident, $reader:ident, $alignment_builder:ident, [$format:ty, $($formats:ty),+]) => {
+        _try_formats_helper!($vec, $reader, $alignment_builder, [$format]);
+        _try_formats_helper!($vec, $reader, $alignment_builder, [$($formats),+]);
     };
-    ($vec:ident, $readers:ident, $sub_matrix:ident, [$format:ty]) => {
-        let format_indicator = <$format>::format_check(&mut $readers)?;
+    ($vec:ident, $reader:ident, $alignment_builder:ident, [$format:ty]) => {
+        let format_indicator = <$format>::format_check(&mut $reader)?;
 
-        for v in $readers.iter_mut() {
-            v.seek(SeekFrom::Start(0))?;
-        }
+        $reader.seek(SeekFrom::Start(0))?;
 
         match format_indicator {
             FormatCheck::Valid => {
-                return <$format>::read($readers, $sub_matrix);
-            },
-            FormatCheck::Invalid(err_msg) => {
-                $vec.push(format!("{} not recognized due to: '{}'", <$format>::name(), err_msg));
-            }
-        }
-    };
-    ($vec:ident, $readers:ident, [$format:ty, $($formats:ty),+], $alignment_data:ident) => {
-        _try_formats_helper!($vec, $readers, $sub_matrix, [$format], $alignment_data);
-        _try_formats_helper!($vec, $readers, $sub_matrix, [$($formats),+], $alignment_data);
-    };
-    ($vec:ident, $readers:ident, [$format:ty], $alignment_data:ident) => {
-        let format_indicator = <$format>::format_check(&mut $readers)?;
-
-        for v in $readers.iter_mut() {
-            v.seek(SeekFrom::Start(0))?;
-        }
-
-        match format_indicator {
-            FormatCheck::Valid => {
-                return <$format>::read(&mut $alignment_data, $readers);
+                return <$format>::read($reader, &mut $alignment_builder);
             },
             FormatCheck::Invalid(err_msg) => {
                 $vec.push(format!("{} not recognized due to: '{}'", <$format>::name(), err_msg));
@@ -75,20 +53,11 @@ macro_rules! _try_formats_helper {
 }
 
 macro_rules! try_formats {
-    ($readers:ident, $sub_matrix:ident, [$($formats:ty),+]) => {
-    || -> anyhow::Result<AlignmentData> {
-        let mut error_vec = Vec::new();
-
-        _try_formats_helper!(error_vec, $readers, $sub_matrix, [$($formats),+]);
-
-        Err(anyhow::anyhow!(format!("Unrecognized format. Details:\n{}", error_vec.join("\n"))))
-    }()
-    };
-    ($readers:ident, [$($formats:ty),+], $alignment_data:ident) => {
+    ($reader:ident, $alignment_builder:ident, [$($formats:ty),+]) => {
     || -> anyhow::Result<()> {
         let mut error_vec = Vec::new();
 
-        _try_formats_helper!(error_vec, $readers, [$($formats),+], $alignment_data);
+        _try_formats_helper!(error_vec, $reader, $alignment_builder, [$($formats),+]);
 
         Err(anyhow::anyhow!(format!("Unrecognized format. Details:\n{}", error_vec.join("\n"))))
     }()
@@ -138,11 +107,10 @@ fn validate_alignment_data(alignment_data: &AlignmentData) -> bool {
 }
 
 pub fn load_alignments(
-    annotations: &[impl AsRef<Path>],
-    simple_repeats: &[impl AsRef<Path>],
+    inputs: &[impl AsRef<Path>],
     matrices: &impl AsRef<Path>,
 ) -> anyhow::Result<AlignmentData> {
-    let mut readers = annotations
+    let mut readers = inputs
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -163,30 +131,17 @@ pub fn load_alignments(
         .into_iter()
         .collect();
 
-    let mut alignment_data = try_formats!(
-        readers,
-        substitution_matrices,
-        [bpaf::BPAFFormat, caf::CAFFormat, blastxml::BlastXMLFormat]
-    )?;
+    let mut alignment_builder = AlignmentDataBuilder::new();
 
-    if simple_repeats.len() > 0 {
-        let mut sr_readers = simple_repeats
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let file = File::open(p.as_ref()).context(format!(
-                    "failed to open simple repeats file at position {}: '{}'",
-                    i + 1,
-                    p.as_ref().to_str().unwrap_or("?")
-                ))?;
-                Ok(BufReader::new(file))
-            })
-            .collect::<anyhow::Result<Vec<BufReader<File>>>>()?;
-
-        try_formats!(sr_readers, [ultra::ULTRAFormat], alignment_data)?;
+    for reader in readers.into_iter() {
+        try_formats!(
+            reader,
+            alignment_builder,
+            [bpaf::BPAFFormat, caf::CAFFormat, blastxml::BlastXMLFormat]
+        )?;
     }
-    normalize_alignment_data(&mut alignment_data);
 
+    let alignment_data: AlignmentData = alignment_builder.try_into()?;
     debug_assert!(validate_alignment_data(&alignment_data));
     // Check for valid skip state...
     assert_eq!(alignment_data.query_name_map.get(0), "skip");

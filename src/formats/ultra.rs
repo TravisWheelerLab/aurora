@@ -1,7 +1,4 @@
-use crate::{
-    alignment::{AlignmentData, TandemRepeat},
-    formats::{FormatCheck, SimpleRepeatFormat},
-};
+use crate::{alignment::AlignmentData, formats::FormatCheck};
 use anyhow::{Context, Ok, Result};
 use serde::Deserialize;
 use std::io::{BufReader, Read};

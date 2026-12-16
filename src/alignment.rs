@@ -510,8 +510,8 @@ impl Serialize for Alignment {
 #[allow(dead_code)]
 pub struct TargetGroup {
     pub target_id: usize,
-    target_start: usize,
-    target_end: usize,
+    pub target_start: usize,
+    pub target_end: usize,
     pub alignments: Vec<Alignment>,
 }
 
