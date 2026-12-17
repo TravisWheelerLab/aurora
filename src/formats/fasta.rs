@@ -1,45 +1,83 @@
-use std::collections::HashMap;
-use std::io::BufRead;
+use std::io::{self, BufRead};
+use std::str::pattern::Pattern;
+use std::{collections::HashMap, io::Read};
 
 use itertools::Itertools;
 
-use crate::{alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE, sequence_store::SequenceStore, util::VecMap};
+use crate::{
+    alignment::AlignmentDataBuilder, alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE,
+    sequence_store::SequenceStore, util::VecMap,
+};
 
-pub fn parse_fasta_file(
-    reader: &mut impl BufRead,
-    target_names: &VecMap<String>,
-    query_names: &VecMap<String>,
-    target_sequences: &mut SequenceStore,
-    query_sequences: &mut SequenceStore,
-    mut query_lengths: Option<&mut HashMap<usize, usize>>,
-) -> anyhow::Result<()> {
-    let mut current_sequence_name = None;
-    let mut current_sequence = Vec::new();
+use super::{AlignmentFormat, FormatCheck, SeekableReader};
 
-    let mut try_add_prior =
-        |prior_sequence_name: Option<&String>,
-         prior_sequence: &mut Vec<u8>,
-         q_length_map: &mut Option<&mut HashMap<usize, usize>>| {
-            let seq = prior_sequence
-                .drain(..)
-                .filter(|&v| v != b'-' && v != b'+')
-                .filter_map(|v| UTF8_TO_DIGITAL_NUCLEOTIDE.get(&v))
-                .copied()
-                .collect_vec();
+pub struct FastaFormat {}
 
-            if let Some(prior_name) = prior_sequence_name {
-                if let Some(target_id) = target_names.key(prior_name) {
-                    target_sequences.add_sequence(target_id, 1, &seq);
-                } else if let Some(query_id) = query_names.key(prior_name) {
-                    query_sequences.add_sequence(query_id, 1, &seq);
-                    if let Some(map) = q_length_map {
-                        map.insert(query_id, seq.len());
-                    }
+impl AlignmentFormat for FastaFormat {
+    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck> {
+        let mut start = String::new();
+        match reader.take(1000).read_to_string(&mut start) {
+            Ok(_) => {
+                if start
+                    .split("\n")
+                    .map(|v| v.trim())
+                    .any(|v| v.starts_with(">"))
+                {
+                    Ok(FormatCheck::Valid)
+                } else {
+                    Ok(FormatCheck::Invalid(
+                        "Unable to find fasta line start: '>'".to_string(),
+                    ))
                 }
             }
-        };
+            Err(err) => match err.kind() {
+                io::ErrorKind::InvalidData => Ok(FormatCheck::Invalid(err.to_string())),
+                _ => Err(err.into()),
+            },
+        }
+    }
 
-    while reader.read_until(b'>', &mut current_sequence)? != 0 {
+    fn read<T: SeekableReader>(
+        reader: T,
+        alignment_builder: &mut AlignmentDataBuilder,
+    ) -> anyhow::Result<()> {
+        for entry in FastaParser::new(reader) {
+            let (name, seq) = entry?;
+
+            // TODO: Add alignment builder option that adds sequence to target or query if it already exists there...
+            // This will require a priority system...
+        }
+    }
+
+    fn name() -> &'static str {
+        "FASTA"
+    }
+}
+
+pub struct FastaParser<R: BufRead> {
+    reader: R,
+    current_sequence_name: Option<String>,
+    current_sequence: Vec<u8>,
+}
+
+impl<R: BufRead> FastaParser<R> {
+    pub fn new(reader: R) -> Self {
+        Self {
+            reader,
+            current_sequence_name: None,
+            current_sequence: Vec::new(),
+        }
+    }
+}
+
+fn next_fasta_item(
+    reader: impl BufRead,
+    current_sequence_name: &mut Option<String>,
+    current_sequence: &mut Vec<u8>,
+) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+    let result = None;
+
+    while reader.read_until(b'>', current_sequence)? != 0 {
         let idx = if current_sequence_name.is_none() {
             0
         } else {
@@ -80,16 +118,36 @@ pub fn parse_fasta_file(
             }
         };
 
-        try_add_prior(
-            current_sequence_name.as_ref(),
-            &mut current_sequence,
-            &mut query_lengths,
-        );
+        let seq = current_sequence
+            .drain(..)
+            .filter(|&v| v != b'-' && v != b'+')
+            .filter_map(|v| UTF8_TO_DIGITAL_NUCLEOTIDE.get(&v))
+            .copied()
+            .collect_vec();
 
-        current_sequence_name = next_name;
+        if let Some(prior_name) = current_sequence_name.clone() {
+            *current_sequence_name = next_name;
+            result = Some((prior_name, seq));
+            break;
+        } else {
+            *current_sequence_name = next_name;
+        }
     }
 
-    Ok(())
+    Ok(result)
+}
+
+impl<R: BufRead> Iterator for FastaParser<R> {
+    type Item = anyhow::Result<(String, Vec<u8>)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        next_fasta_item(
+            self.reader,
+            &mut self.current_sequence_name,
+            &mut self.current_sequence,
+        )
+        .transpose()
+    }
 }
 
 #[cfg(test)]

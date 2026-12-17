@@ -1,6 +1,6 @@
 use crate::alignment::{
-    digital_nucleotides_to_original_sequences, AlignmentDataBuilder, AlignmentInfo, RawSequences,
-    Strand,
+    digital_nucleotides_to_original_sequences, AlignmentDataBuilder, AlignmentInfo, QueryWrapMode,
+    RawSequences, Strand,
 };
 use crate::alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE;
 use crate::formats::{AlignmentFormat, FormatCheck, SeekableReader};
@@ -169,7 +169,7 @@ impl AlignmentFormat for BlastXMLFormat {
                         &iteration.target_name,
                         hsp.target_start,
                         &target_seq,
-                    )?;
+                    );
                     alignment_builder.add_query_sequence(
                         &hit.query_name,
                         hsp.query_start.min(hsp.query_end),
@@ -184,7 +184,7 @@ impl AlignmentFormat for BlastXMLFormat {
                         target_start: hsp.target_start,
                         query_start: hsp.query_start,
                         strand,
-                        wrap_query_past: None,
+                        query_wrap: QueryWrapMode::Disabled,
                     })?;
                 }
             }

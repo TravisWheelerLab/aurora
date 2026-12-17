@@ -1,6 +1,6 @@
 use crate::alignment::{
-    digital_nucleotides_to_original_sequences, AlignmentDataBuilder, AlignmentInfo, RawSequences,
-    Strand,
+    digital_nucleotides_to_original_sequences, AlignmentDataBuilder, AlignmentInfo, QueryWrapMode,
+    RawSequences, Strand,
 };
 use crate::alphabet::{
     DASH_UTF8, FORWARD_SLASH_UTF8, GAP_EXTEND_DIGITAL, GAP_OPEN_DIGITAL, NUCLEOTIDE_ALPHABET_UTF8,
@@ -150,7 +150,7 @@ impl AlignmentFormat for CAFFormat {
                 target_start,
                 query_start,
                 strand,
-                wrap_query_past: None,
+                query_wrap: QueryWrapMode::Disabled,
             })?;
 
             Ok(())

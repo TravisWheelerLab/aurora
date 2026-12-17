@@ -87,6 +87,7 @@ pub struct Alignment {
     pub query_id: usize,
     pub substitution_matrix_id: usize,
     pub wrap_query_past: Option<usize>,
+    wrap_initialization: QueryWrapMode,
 }
 
 struct AlignmentIterator<'a, I: Iterator<Item = CigarSegment>, F: Fn(CigarSegment) -> bool> {
@@ -290,6 +291,7 @@ impl Alignment {
             query_id: 0,
             substitution_matrix_id: 0,
             wrap_query_past: None,
+            wrap_initialization: QueryWrapMode::Disabled,
         }
     }
 
@@ -528,6 +530,14 @@ pub struct AlignmentData {
 }
 
 #[derive(Default)]
+pub enum QueryWrapMode {
+    #[default]
+    Disabled,
+    End,
+    At(usize),
+}
+
+#[derive(Default)]
 pub struct AlignmentInfo<'a> {
     pub query_name: &'a str,
     pub target_name: &'a str,
@@ -536,7 +546,7 @@ pub struct AlignmentInfo<'a> {
     pub target_start: usize,
     pub query_start: usize,
     pub strand: Strand,
-    pub wrap_query_past: Option<usize>,
+    pub query_wrap: QueryWrapMode,
 }
 
 pub struct AlignmentDataBuilder {
@@ -546,6 +556,7 @@ pub struct AlignmentDataBuilder {
     substitution_matrices: VecMap<SubstitutionMatrix>,
     target_sequences: SequenceStore,
     query_sequences: SequenceStore,
+    query_length_hints: HashMap<usize, usize>,
 }
 
 impl AlignmentDataBuilder {
@@ -557,6 +568,7 @@ impl AlignmentDataBuilder {
             substitution_matrices: VecMap::new(),
             target_sequences: SequenceStore::new(),
             query_sequences: SequenceStore::new(),
+            query_length_hints: HashMap::new(),
         }
     }
 
@@ -592,6 +604,19 @@ impl AlignmentDataBuilder {
         Ok(())
     }
 
+    pub fn add_query_length_hint(&mut self, name: &str, length: usize) -> anyhow::Result<()> {
+        if name == "skip" {
+            return anyhow::Result::Err(anyhow::anyhow!(
+                "Query sequence can't be named reserved name 'skip'!"
+            ));
+        }
+
+        let query_id = self.query_name_map.insert(name.to_string());
+        self.query_length_hints.insert(query_id, length);
+
+        Ok(())
+    }
+
     pub fn add_substitution_matrix(&mut self, matrix: SubstitutionMatrix) {
         self.substitution_matrices.insert(matrix);
     }
@@ -600,6 +625,14 @@ impl AlignmentDataBuilder {
         let target_id = self
             .target_name_map
             .insert(alignment_info.target_name.to_string());
+        if target_id > self.target_groups.len() {
+            self.target_groups.push(TargetGroup {
+                target_id,
+                target_start: 0,
+                target_end: 0,
+                alignments: Vec::new(),
+            });
+        }
         let query_id = self
             .query_name_map
             .insert(alignment_info.query_name.to_string());
@@ -650,7 +683,8 @@ impl AlignmentDataBuilder {
             id: 0,
             query_id,
             substitution_matrix_id,
-            wrap_query_past: alignment_info.wrap_query_past,
+            wrap_query_past: None,
+            wrap_initialization: alignment_info.query_wrap,
         });
 
         Ok(())
@@ -687,6 +721,24 @@ impl TryFrom<AlignmentDataBuilder> for AlignmentData {
                             al.target_end,
                         )
                     })?;
+
+                al.wrap_query_past = match al.wrap_initialization {
+                    QueryWrapMode::Disabled => None,
+                    QueryWrapMode::At(val) => Some(val),
+                    QueryWrapMode::End => {
+                        let query_end = value
+                            .query_length_hints
+                            .get(&al.query_id)
+                            .copied()
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "No length information provided for query {}, which is required for the provided circular alignment.",
+                                    query_name_map.get(al.query_id)
+                                )
+                            })?;
+                        Some(query_end)
+                    }
+                };
 
                 let (q_start, q_end) = al.ordered_query_range();
                 let (request_q_start, request_q_end) = if let Some(q_past) = al.wrap_query_past {
