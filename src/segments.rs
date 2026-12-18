@@ -1,4 +1,4 @@
-use std::{cmp::Ordering, collections::HashMap, fmt::Debug, iter::Fuse};
+use std::{cmp::Ordering, fmt::Debug, iter::Fuse};
 
 use crate::{
     alignment::{Alignment, Strand},
@@ -53,7 +53,6 @@ impl<T> From<T> for Unordered<T> {
 pub enum BlockType {
     Skip,
     Alignment,
-    TandemRepeat,
 }
 
 #[derive(Debug)]
@@ -454,9 +453,7 @@ pub fn segments_from_matrix_trace(
 ) -> InitialSegments {
     // Matrix should always have at least 1 row (for the skip state)...
     debug_assert!(confidence_matrix.def.num_rows > 0);
-    debug_assert!(
-        confidence_matrix.def.num_rows == group.alignments.len() + group.tandem_repeats.len() + 1
-    );
+    debug_assert!(confidence_matrix.def.num_rows == group.alignments.len() + 1);
 
     let matrix_definition = confidence_matrix.def;
     let mut segments: SegmentedMatrix = Vec::with_capacity(trace_segments.len());
@@ -572,10 +569,8 @@ pub fn segments_from_matrix_trace(
 
                     let block_type = if row_idx == 0 {
                         BlockType::Skip
-                    } else if row_idx <= group.alignments.len() {
-                        BlockType::Alignment
                     } else {
-                        BlockType::TandemRepeat
+                        BlockType::Alignment
                     };
 
                     let query_id = match block_type {
@@ -636,11 +631,9 @@ pub fn assemble_and_link_segments<'a, T: JoinEstimator>(
     query_statistics: &[QueryStatistics<T>],
     score_params: &ScoreParams,
     annotation_args: &AnnotationArgs,
-    query_lengths: &HashMap<usize, usize>,
 ) -> (&'a SegmentedMatrix, SegmentAssemblyGraph) {
     let assembly_graph = SegmentAssemblyGraph::new(
         proximity_group.alignments,
-        query_lengths,
         &initial_segments.segments,
         region_statistics,
         query_statistics,

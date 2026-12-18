@@ -123,7 +123,6 @@ pub fn block_consensus_distance(first_block: &Block, second_block: &Block) -> (i
                 LinkType::RFInversion2,
             ),
         ),
-        _ => panic!("Invalid strand types!"),
     }
 }
 
@@ -133,29 +132,29 @@ pub fn block_length_on_query(b: &Block) -> usize {
 
 #[allow(dead_code)]
 pub enum ConsensusDistanceNormalization {
+    None,
     Max,
     Min,
     Sum,
     WithLength(usize),
-    WithUBAndLength(usize, usize),
 }
 
 pub fn relative_consensus_distance(
     first_block: &Block,
     second_block: &Block,
+    unexplained_bases: usize,
     mode: ConsensusDistanceNormalization,
 ) -> (f64, LinkType) {
     let (mut dist, link_type) = block_consensus_distance(first_block, second_block);
 
-    if let ConsensusDistanceNormalization::WithUBAndLength(ub, _length) = mode {
-        dist = if dist > 0 {
-            dist.saturating_sub(ub as isize).max(0)
-        } else {
-            dist
-        }
-    }
+    dist = if dist > 0 {
+        dist.saturating_sub(unexplained_bases as isize).max(0)
+    } else {
+        dist
+    };
 
     let div = match mode {
+        ConsensusDistanceNormalization::None => 1,
         ConsensusDistanceNormalization::Sum => {
             block_length_on_query(first_block) + block_length_on_query(second_block)
         }
@@ -166,7 +165,6 @@ pub fn relative_consensus_distance(
             block_length_on_query(first_block).min(block_length_on_query(second_block))
         }
         ConsensusDistanceNormalization::WithLength(length) => length,
-        ConsensusDistanceNormalization::WithUBAndLength(_ub, length) => length,
     };
     (dist as f64 / div as f64, link_type)
 }
@@ -228,7 +226,6 @@ fn calculate_unexplained_bases(
 pub fn gather_join_statistics<T: JoinStatisticsCollector>(
     group: &ProximityGroup,
     initial_segments: &InitialSegments,
-    query_lengths: &HashMap<usize, usize>,
     annotation_args: &AnnotationArgs,
 ) -> Vec<(usize, T)> {
     let alignments = group.alignments;
@@ -264,9 +261,6 @@ pub fn gather_join_statistics<T: JoinStatisticsCollector>(
 
             gather_join_statistics_single_family(
                 compat_alignments,
-                *query_lengths
-                    .get(&id)
-                    .expect("Query length missing for alignment!"),
                 initial_segments.view_segments(),
                 &region_stats,
                 annotation_args,
@@ -284,7 +278,6 @@ fn link_info(
     second_block: &Block,
     annotation_args: &AnnotationArgs,
     unexplained_bases: usize,
-    consensus_length: usize,
     neighbors: bool,
 ) -> LinkInfo {
     let (consensus_distance, link_type) = block_consensus_distance(first_block, second_block);
@@ -300,7 +293,6 @@ fn link_info(
         target_distance: block_target_distance(first_block, second_block),
         consensus_distance,
         link_type,
-        consensus_length,
         unexplained_bases,
         neighbors,
         joinable,
@@ -309,7 +301,6 @@ fn link_info(
 
 fn gather_join_statistics_single_family<'a>(
     compatable_alignments: impl Iterator<Item = (usize, Block)>,
-    consensus_length: usize,
     segments: SegmentedMatrixView,
     region_statistics: &RegionStatistics,
     args: &AnnotationArgs,
@@ -336,7 +327,6 @@ fn gather_join_statistics_single_family<'a>(
                             *b_segment_idx,
                             b_block.col_start,
                         ),
-                        consensus_length,
                         idx + 1 == idx2,
                     );
                     join_stats.add(a_block, b_block, link_info);
@@ -348,7 +338,6 @@ fn gather_join_statistics_single_family<'a>(
 fn link_assemblies<T: JoinEstimator>(
     graph: &mut HashMap<(SegmentAndDenseRow, SegmentAndDenseRow), Edge>,
     compatable_blocks: impl Iterator<Item = (usize, usize)>,
-    consensus_length: usize,
     segments: &SegmentedMatrix,
     query_statistics: &QueryStatistics<T>,
     region_statistics: &RegionStatistics,
@@ -378,7 +367,6 @@ fn link_assemblies<T: JoinEstimator>(
                     b.0,
                     b_block.col_start,
                 ),
-                consensus_length,
                 a.0 + 1 == b.0,
             );
 
@@ -422,7 +410,6 @@ pub struct SegmentAssemblyGraph {
 impl SegmentAssemblyGraph {
     pub fn new<T: JoinEstimator>(
         alignments: &[Alignment],
-        query_lengths: &HashMap<usize, usize>,
         segments: &SegmentedMatrix,
         region_statistics: &RegionStatistics,
         query_statistics: &[QueryStatistics<T>],
@@ -452,9 +439,6 @@ impl SegmentAssemblyGraph {
                 link_assemblies(
                     &mut link_graph,
                     compat_blocks,
-                    *query_lengths
-                        .get(&id)
-                        .expect("Unable to find query length for alignment!"),
                     segments,
                     &query_statistics[id],
                     region_statistics,

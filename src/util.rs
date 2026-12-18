@@ -57,6 +57,7 @@ impl<T: std::cmp::Ord> VecMap<T> {
         &self.values[key]
     }
 
+    #[allow(unused)]
     pub fn get_optional(&self, key: usize) -> Option<&T> {
         self.values.get(key)
     }

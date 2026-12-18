@@ -100,7 +100,6 @@ impl<'a> AdjudicationSodaData<'a> {
             "auroraAnn": self.aurora_ann(),
             "referenceAnn": self.reference_ann()?,
             "alignmentStrings": self.alignment_strings(),
-            "tandemRepeatStrings": self.tandem_repeat_strings(),
             "conclusiveTraceStrings": self.conclusive_trace_strings(),
             "ambiguousTraceStrings": self.ambiguous_trace_strings(),
             "resolvedAssemblyRows": self.resolved_assembly_rows(),
@@ -159,12 +158,6 @@ impl<'a> AdjudicationSodaData<'a> {
                                 .query_name_map
                                 .get(b.query_id.unwrap())
                                 .to_string(),
-                            BlockType::TandemRepeat => format!(
-                                "repeat#{}",
-                                self.group.tandem_repeats
-                                    [b.row_idx - self.group.alignments.len() - 1]
-                                    .consensus_pattern
-                            ),
                         };
 
                         let links = links_per_block
@@ -260,7 +253,6 @@ impl<'a> AdjudicationSodaData<'a> {
                         .iter()
                         .filter(|&a| a.join_id == id)
                         .collect::<Vec<&AmbiguousAnnotation>>(),
-                    &self.alignment_data.query_lengths,
                 )
             })
             .collect()
@@ -329,29 +321,6 @@ impl<'a> AdjudicationSodaData<'a> {
                 alignment.soda_string(
                     idx + 1,
                     self.alignment_data.query_name_map.get(alignment.query_id),
-                )
-            })
-            .collect()
-    }
-
-    fn tandem_repeat_strings(&self) -> Vec<String> {
-        self.group
-            .tandem_repeats
-            .iter()
-            .enumerate()
-            // constraint filter
-            .filter(|(_, r)| {
-                r.target_start <= self.constrained_target_end()
-                    && r.target_end >= self.constrained_target_start()
-            })
-            .map(|(repeat_idx, repeat)| {
-                format!(
-                    "{},{},{},{},{}",
-                    repeat.target_start,
-                    repeat.target_end,
-                    repeat.consensus_pattern,
-                    repeat.period,
-                    repeat_idx + self.group.alignments.len() + 1,
                 )
             })
             .collect()
@@ -462,17 +431,13 @@ impl<'a> AdjudicationSodaData<'a> {
                         let conf = self.alignment_confidences[row_idx];
 
                         format!(
-                            "{},{},{},{:3.2},{},{},{},{},{},{}",
+                            "{},{},{},{:3.2},{},{},{},{},{}",
                             seg_target_start.max(ali.target_start),
                             seg_target_end.min(ali.target_end),
                             row_idx,
                             conf,
                             ali.query_start,
                             ali.query_end,
-                            self.alignment_data
-                                .query_lengths
-                                .get(&ali.query_id)
-                                .unwrap(),
                             ali.strand,
                             self.alignment_data.query_name_map.get(ali.query_id),
                             ali.id,

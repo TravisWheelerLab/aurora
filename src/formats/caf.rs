@@ -6,20 +6,23 @@ use crate::alphabet::{
     DASH_UTF8, FORWARD_SLASH_UTF8, GAP_EXTEND_DIGITAL, GAP_OPEN_DIGITAL, NUCLEOTIDE_ALPHABET_UTF8,
     PLUS_UTF8, UTF8_TO_DIGITAL_NUCLEOTIDE,
 };
-use crate::formats::{AlignmentFormat, FormatCheck, SeekableReader};
+use crate::formats::{AlignmentFormat, FormatCheck, FormatReader, SeekableReader};
 use crate::util::read_non_empty_lines;
 use anyhow::{anyhow, Context};
 
 pub struct CAFFormat {}
 
 impl AlignmentFormat for CAFFormat {
-    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck> {
+    fn format_check<T: SeekableReader + 'static>(reader: &mut T) -> anyhow::Result<FormatCheck<T>> {
         let mut first_line = String::new();
         if let Ok(_) = reader.read_line(&mut first_line) {
             let tokens: Vec<&str> = first_line.split(',').collect();
 
             if tokens.len() >= 18 {
-                Ok(FormatCheck::Valid)
+                Ok(FormatCheck::Valid(FormatReader {
+                    priority: 0,
+                    read: Box::new(read_caf),
+                }))
             } else {
                 Ok(FormatCheck::Invalid(format!(
                     "Has {} columns instead of minimum required of 18",
@@ -33,135 +36,125 @@ impl AlignmentFormat for CAFFormat {
         }
     }
 
-    fn read<T: SeekableReader>(
-        reader: T,
-        alignment_builder: &mut AlignmentDataBuilder,
-    ) -> anyhow::Result<()> {
-        // Robert's notes on CAF:
-        //   0: score - bit, raw, complexity adjusted or evalue.
-        //   1: Percent Substitution - Percent of mismatched non-gap characters in the alignment
-        //   2: Percent Deletion - Percent of deletion characters in alignment
-        //   3: Percent Insertion - Percent of insertion characters in alignment
-        //      *** THE GENOME IS THE QUERY HERE
-        //   4: Query Sequence ID
-        //   5: Query Start - 1-based, fully closed
-        //   6: Query End - 1-based, fully closed
-        //   7: Query Remaining - Remaining length of query sequence
-        //      *** THE SUBJECT IS THE MODEL/TE
-        //   8: Subject Sequence ID - Subject sequence is generally the TE family model for our use cases
-        //   9: Subject Classification - [optional] The Dfam/RepeatMasker classification for the TE family
-        //  10: Subject Start - 1 based, fully closed
-        //  11: Subject End - 1 based, fully closed
-        //  12: Subject Remaining - Remaining length of subject sequence
-        //  13: Orientation - 0=plus_strand, 1=negative_strand
-        //  14: Overlap - [optional] Overlapping annotations from RepeatMasker are flagged using this field
-        //  15: Linkage_ID - [optional] RepeatMasker linkage id
-        //  16: CAF encoded alignment string
-        //  17: Matrix - [optional] The matrix used in scoring the alignment encoded as ##p##g.matrix or simply ##p##g
-        //
-        //  example record:
-        //    0: 199
-        //    1: 12.12
-        //    2: 0.00
-        //    3: 0.00
-        //    4: 6
-        //    5: 18172245
-        //    6: 18172277
-        //    7: 58603
-        //    8: DF0000023
-        //    9: <empty>
-        //   10: 1
-        //   11: 33
-        //   12: 2673
-        //   13: 1
-        //   14: <empty>
-        //   15: <empty>
-        //   16: ACCT/GGA/TCT/CGTGGCCT/CGGGGGTTGGGGACCCCTG
-        //   17: 14p41g.matrix
-
-        read_non_empty_lines(reader).try_for_each(|line_unchecked| {
-            let (line_num, line) = line_unchecked?;
-
-            let error_msg =
-                |msg, col| move || format!("{} at line '{}', column '{}'", msg, line_num, col);
-
-            let error_msg_str = |msg: String, col: usize| {
-                move || format!("{} at line '{}', column '{}'", msg, line_num, col)
-            };
-
-            let tokens: Vec<&str> = line.split(',').collect();
-
-            if tokens.len() < 18 {
-                return Err(anyhow!(
-                    "line {} does not have at least 18 columns!",
-                    line_num
-                ));
-            }
-
-            let target_name = tokens[4].to_string();
-            let target_start = str::parse::<usize>(tokens[5])
-                .with_context(error_msg("failed to parse target start", 5))?;
-            let target_end = str::parse::<usize>(tokens[6])
-                .with_context(error_msg("failed to parse target end", 6))?;
-            let query_name = tokens[8].to_string();
-            let query_start = str::parse::<usize>(tokens[10])
-                .with_context(error_msg("failed to parse query start", 10))?;
-            let query_end = str::parse::<usize>(tokens[11])
-                .with_context(error_msg("failed to parse query end", 11))?;
-            let query_remaining = str::parse::<usize>(tokens[12])
-                .with_context(error_msg("failed to parse query remaining", 12))?;
-
-            let strand = match tokens[13] {
-                "0" => Ok(Strand::Forward),
-                "1" => Ok(Strand::Reverse),
-                v => Err(anyhow!(error_msg_str(
-                    format!("invalid strand value: '{}'", v),
-                    13
-                )())),
-            }?;
-
-            let (query_start, query_end) = match strand {
-                Strand::Forward => (query_start, query_end),
-                Strand::Reverse => (query_end, query_start),
-                _ => unreachable!(),
-            };
-
-            let (target_seq_gapped, query_seq_gapped) = caf_str_to_digital_nucleotides(tokens[16]);
-            let RawSequences {
-                target_seq,
-                query_seq,
-                cigar,
-            } = digital_nucleotides_to_original_sequences(
-                target_seq_gapped,
-                query_seq_gapped,
-                strand,
-            );
-
-            let substitution_matrix_name = tokens[17].to_string();
-
-            alignment_builder.add_target_sequence(&target_name, target_start, &target_seq)?;
-            alignment_builder.add_query_sequence(&query_name, query_start, &query_seq)?;
-
-            alignment_builder.add_alignment(AlignmentInfo {
-                query_name: &query_name,
-                target_name: &target_name,
-                matrix_name: &substitution_matrix_name,
-                cigar,
-                target_start,
-                query_start,
-                strand,
-                query_wrap: QueryWrapMode::Disabled,
-            })?;
-
-            Ok(())
-        })?;
-
-        Ok(())
-    }
-
     fn name() -> &'static str {
         "CAF"
     }
+}
+
+pub fn read_caf<T: SeekableReader>(
+    reader: T,
+    alignment_builder: &mut AlignmentDataBuilder,
+) -> anyhow::Result<()> {
+    // Robert's notes on CAF:
+    //   0: score - bit, raw, complexity adjusted or evalue.
+    //   1: Percent Substitution - Percent of mismatched non-gap characters in the alignment
+    //   2: Percent Deletion - Percent of deletion characters in alignment
+    //   3: Percent Insertion - Percent of insertion characters in alignment
+    //      *** THE GENOME IS THE QUERY HERE
+    //   4: Query Sequence ID
+    //   5: Query Start - 1-based, fully closed
+    //   6: Query End - 1-based, fully closed
+    //   7: Query Remaining - Remaining length of query sequence
+    //      *** THE SUBJECT IS THE MODEL/TE
+    //   8: Subject Sequence ID - Subject sequence is generally the TE family model for our use cases
+    //   9: Subject Classification - [optional] The Dfam/RepeatMasker classification for the TE family
+    //  10: Subject Start - 1 based, fully closed
+    //  11: Subject End - 1 based, fully closed
+    //  12: Subject Remaining - Remaining length of subject sequence
+    //  13: Orientation - 0=plus_strand, 1=negative_strand
+    //  14: Overlap - [optional] Overlapping annotations from RepeatMasker are flagged using this field
+    //  15: Linkage_ID - [optional] RepeatMasker linkage id
+    //  16: CAF encoded alignment string
+    //  17: Matrix - [optional] The matrix used in scoring the alignment encoded as ##p##g.matrix or simply ##p##g
+    //
+    //  example record:
+    //    0: 199
+    //    1: 12.12
+    //    2: 0.00
+    //    3: 0.00
+    //    4: 6
+    //    5: 18172245
+    //    6: 18172277
+    //    7: 58603
+    //    8: DF0000023
+    //    9: <empty>
+    //   10: 1
+    //   11: 33
+    //   12: 2673
+    //   13: 1
+    //   14: <empty>
+    //   15: <empty>
+    //   16: ACCT/GGA/TCT/CGTGGCCT/CGGGGGTTGGGGACCCCTG
+    //   17: 14p41g.matrix
+
+    read_non_empty_lines(reader).try_for_each(|line_unchecked| {
+        let (line_num, line) = line_unchecked?;
+
+        let error_msg =
+            |msg, col| move || format!("{} at line '{}', column '{}'", msg, line_num, col);
+
+        let error_msg_str = |msg: String, col: usize| {
+            move || format!("{} at line '{}', column '{}'", msg, line_num, col)
+        };
+
+        let tokens: Vec<&str> = line.split(',').collect();
+
+        if tokens.len() < 18 {
+            return Err(anyhow!(
+                "line {} does not have at least 18 columns!",
+                line_num
+            ));
+        }
+
+        let target_name = tokens[4].to_string();
+        let target_start = str::parse::<usize>(tokens[5])
+            .with_context(error_msg("failed to parse target start", 5))?;
+        let _target_end = str::parse::<usize>(tokens[6])
+            .with_context(error_msg("failed to parse target end", 6))?;
+        let query_name = tokens[8].to_string();
+        let query_start = str::parse::<usize>(tokens[10])
+            .with_context(error_msg("failed to parse query start", 10))?;
+        let _query_end = str::parse::<usize>(tokens[11])
+            .with_context(error_msg("failed to parse query end", 11))?;
+        let _query_remaining = str::parse::<usize>(tokens[12])
+            .with_context(error_msg("failed to parse query remaining", 12))?;
+
+        let strand = match tokens[13] {
+            "0" => Ok(Strand::Forward),
+            "1" => Ok(Strand::Reverse),
+            v => Err(anyhow!(error_msg_str(
+                format!("invalid strand value: '{}'", v),
+                13
+            )())),
+        }?;
+
+        let (target_seq_gapped, query_seq_gapped) = caf_str_to_digital_nucleotides(tokens[16]);
+        let RawSequences {
+            target_seq,
+            query_seq,
+            cigar,
+        } = digital_nucleotides_to_original_sequences(target_seq_gapped, query_seq_gapped, strand);
+
+        let substitution_matrix_name = tokens[17].to_string();
+
+        alignment_builder.add_target_sequence(&target_name, target_start, &target_seq);
+        alignment_builder.add_query_sequence(&query_name, query_start, &query_seq)?;
+
+        alignment_builder.add_alignment(AlignmentInfo {
+            query_name: &query_name,
+            target_name: &target_name,
+            matrix_name: &substitution_matrix_name,
+            cigar,
+            target_start,
+            query_start,
+            strand,
+            query_wrap: QueryWrapMode::Disabled,
+        })?;
+
+        Ok(())
+    })?;
+
+    Ok(())
 }
 
 pub fn caf_str_to_digital_nucleotides(caf_str: &str) -> (Vec<u8>, Vec<u8>) {

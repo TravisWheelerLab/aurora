@@ -529,11 +529,12 @@ pub struct AlignmentData {
     pub query_sequences: SequenceIndex,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub enum QueryWrapMode {
     #[default]
     Disabled,
     End,
+    #[allow(unused)]
     At(usize),
 }
 
@@ -570,6 +571,34 @@ impl AlignmentDataBuilder {
             query_sequences: SequenceStore::new(),
             query_length_hints: HashMap::new(),
         }
+    }
+
+    pub fn add_sequence_if_exists(
+        &mut self,
+        name: &str,
+        start: usize,
+        sequence: &[u8],
+        is_full_length: bool,
+    ) -> anyhow::Result<()> {
+        if name == "skip" {
+            return anyhow::Result::Err(anyhow::anyhow!(
+                "Query sequence can't be named reserved name 'skip'!"
+            ));
+        }
+        let name_s = name.to_string();
+
+        if let Some(query_id) = self.query_name_map.key(&name_s) {
+            self.query_sequences.add_sequence(query_id, start, sequence);
+            if is_full_length {
+                self.query_length_hints.insert(query_id, sequence.len());
+            }
+        }
+        if let Some(target_id) = self.target_name_map.key(&name_s) {
+            self.target_sequences
+                .add_sequence(target_id, start, sequence);
+        }
+
+        Ok(())
     }
 
     pub fn add_target_sequence(&mut self, name: &str, start: usize, sequence: &[u8]) {
@@ -653,12 +682,10 @@ impl AlignmentDataBuilder {
             return Err(anyhow::anyhow!("Query alignment has length of 0!"));
         }
 
-        if alignment_info
-            .wrap_query_past
-            .map(|v| v <= alignment_info.query_start)
-            .unwrap_or(false)
-        {
-            return Err(anyhow::anyhow!("Query wraparound value is invalid!"));
+        if let QueryWrapMode::At(v) = alignment_info.query_wrap {
+            if v <= alignment_info.query_start {
+                return Err(anyhow::anyhow!("Query wraparound value is invalid!"));
+            }
         }
 
         let query_low = alignment_info.query_start;

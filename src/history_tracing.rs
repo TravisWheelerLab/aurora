@@ -1304,7 +1304,7 @@ fn history_backtrace_append_block(
 
     if blocks
         .iter()
-        .any(|&b| matches!(b.block_type, BlockType::Alignment | BlockType::TandemRepeat))
+        .any(|&b| matches!(b.block_type, BlockType::Alignment))
     {
         match joiner.check_for_join(current_history_index) {
             // Case 2: Involved in a join, add new block.

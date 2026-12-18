@@ -729,9 +729,6 @@ function run(data) {
         // skip state and the tandem repeat state
         let rowCount = 2;
         let dpRowToChartRow = new Map([[0, 0]]);
-        params.tandemRepeats.forEach((r) => {
-          dpRowToChartRow.set(r.row, 1);
-        });
 
         let layoutFn = (id) => {
           let queryAssemblies = params.assemblies.filter(
@@ -837,19 +834,6 @@ function run(data) {
           strokeColor: "black",
         });
 
-        // tandem repeats
-        soda.rectangle({
-          chart: this,
-          selector: "tandem-repeats",
-          annotations: params.tandemRepeats,
-          x,
-          y,
-          width,
-          height: 12,
-          fillOpacity: 0.05,
-          strokeColor: "black",
-        });
-
         // confidence segments
         soda.rectangle({
           chart: this,
@@ -889,15 +873,6 @@ function run(data) {
             annotations,
             x: (d) => Math.max(d.c.xScale(d.a.start), 0),
             text: (d) => [d.a.query, "..."],
-          });
-
-          // tandem repeat labels
-          fixedDynamicText({
-            chart: this,
-            selector: "tr-labels",
-            annotations: params.tandemRepeats,
-            fillColor: "black",
-            text: (d) => [`tandem repeat(${d.a.period})`, "..."],
           });
         }
 
@@ -1394,7 +1369,7 @@ function run(data) {
           annotations: params.confidenceSegments,
           text: (d) =>
             `${d.a.query}: ` +
-            `${d.a.queryStart.toLocaleString()}..${d.a.queryEnd.toLocaleString()} / ${d.a.queryLength.toLocaleString()}` +
+            `${d.a.queryStart.toLocaleString()}..${d.a.queryEnd.toLocaleString()} / ?` +
             `<br>chrom: ${d.a.start.toLocaleString()}..${d.a.end.toLocaleString()}` +
             `<br>strand: ${d.a.strand}` +
             `<br>confidence: ${d.a.conf}` +
@@ -1720,27 +1695,6 @@ function run(data) {
     return { assemblies };
   }
 
-  function prepareTandemRepeats(tandemRepeatStrings) {
-    let tandemRepeats = [];
-    for (const seg of tandemRepeatStrings) {
-      let tokens = seg.split(",");
-      let start = parseInt(tokens[0]);
-      let end = parseInt(tokens[1]);
-      let consensus = tokens[2];
-      let period = parseInt(tokens[3]);
-      let row = parseInt(tokens[4]);
-      tandemRepeats.push({
-        id: `tr-${row}`,
-        start,
-        end,
-        consensus,
-        period,
-        row,
-      });
-    }
-    return { tandemRepeats };
-  }
-
   function prepareInactiveSegments(inactiveSegmentStrings) {
     let inactiveSegments = [];
 
@@ -1774,7 +1728,6 @@ function run(data) {
         let conf = parseFloat(tokens[3]);
         let queryStart = parseInt(tokens[4]);
         let queryEnd = parseInt(tokens[5]);
-        let queryLength = parseInt(tokens[6]);
         let strand = tokens[7];
         let query = tokens[8];
         let ali_id = tokens[9];
@@ -1787,7 +1740,6 @@ function run(data) {
           conf,
           queryStart,
           queryEnd,
-          queryLength,
           strand,
           query,
           ali_id,
@@ -1981,7 +1933,6 @@ function run(data) {
       numQueries: data.numQueries,
       ...prepareAli(data.alignmentStrings),
       ...prepareAssemblies(data.assemblyStrings),
-      ...prepareTandemRepeats(data.tandemRepeatStrings),
       ambiguousTrace: prepareTrace(
         data.ambiguousTraceStrings,
         data.targetStart,

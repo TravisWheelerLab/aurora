@@ -2,7 +2,7 @@ use anyhow::Context;
 use itertools::Itertools;
 use thiserror::Error;
 
-use crate::alignment::{Alignment, TandemRepeat};
+use crate::alignment::Alignment;
 use crate::alphabet::{
     NucleotideByteUtils, GAP_EXTEND_DIGITAL, GAP_OPEN_DIGITAL, NUCLEOTIDE_WEIGHTS, PAD_DIGITAL,
 };
@@ -317,7 +317,6 @@ pub fn dump_debug_windowed_score_info(
     matrix_def: &MatrixDef,
     viz: &mut RegionAdjudicationSodaWriter,
     alignments: &[Alignment],
-    tandem_repeats: &[TandemRepeat],
     substitution_matrices: &VecMap<SubstitutionMatrix>,
     background: &impl BackgroundFrequencies,
     skip_state_percent_id: f64,
@@ -358,15 +357,6 @@ pub fn dump_debug_windowed_score_info(
     for (row_idx, ali, sub_matrix) in iter_alignments() {
         let al_scores = aligned_position_scores(ali, sub_matrix, background);
         copy_to_matrix(&mut matrix, row_idx, &al_scores);
-    }
-
-    for (row_idx, repeat) in tandem_repeats
-        .iter()
-        .enumerate()
-        // map the vec enumeration index to a row index
-        .map(|(idx, r)| (idx + 1 + alignments.len(), r))
-    {
-        copy_to_matrix(&mut matrix, row_idx, &repeat.scores);
     }
 
     viz.write_matrix("_aligned_costs", &matrix)?;
@@ -458,7 +448,6 @@ fn init_skip_state(
 pub fn windowed_score(
     matrix: &mut Matrix<f64>,
     alignments: &[Alignment],
-    tandem_repeats: &[TandemRepeat],
     substitution_matrices: &VecMap<SubstitutionMatrix>,
     background: &impl BackgroundFrequencies,
     window_size: usize,
@@ -484,16 +473,6 @@ pub fn windowed_score(
         .map(|(ali_idx, a, m)| (ali_idx + 1, a, m))
     {
         let windowed_score = windowed_score_alignment(ali, sub_matrix, window_size, background)?;
-        copy_to_matrix(matrix, row_idx, &windowed_score);
-    }
-
-    for (row_idx, repeat) in tandem_repeats
-        .iter()
-        .enumerate()
-        // map the vec enumeration index to a row index
-        .map(|(idx, r)| (idx + 1 + alignments.len(), r))
-    {
-        let windowed_score = windowed_score_tandem_repeat(repeat, window_size)?;
         copy_to_matrix(matrix, row_idx, &windowed_score);
     }
 
@@ -527,16 +506,6 @@ fn windowed_sum(src: &[f64], dst: &mut [f64], window_size: usize) {
             dst[idx] += src[right];
         }
     });
-}
-
-fn windowed_score_tandem_repeat(
-    repeat: &TandemRepeat,
-    window_size: usize,
-) -> anyhow::Result<Vec<f64>> {
-    let mut windowed_scores = vec![0.0; repeat.scores.len()];
-    windowed_sum(&repeat.scores, &mut windowed_scores, window_size);
-
-    Ok(windowed_scores)
 }
 
 fn target_gap_scores(

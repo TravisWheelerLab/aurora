@@ -94,6 +94,7 @@ impl SequenceStore {
         entry.insert(new_start, new_seq);
     }
 
+    #[allow(unused)]
     pub fn sequence_count(&self) -> usize {
         self.sequences.len()
     }

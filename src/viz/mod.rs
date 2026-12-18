@@ -167,12 +167,6 @@ fn is_simple_proximity_group(group: &ProximityGroup) -> bool {
         }
     }
 
-    for tr in group.tandem_repeats.iter() {
-        if !check_and_add(&mut alignment_starts, tr.target_start, tr.target_end) {
-            return false;
-        }
-    }
-
     true
 }
 
@@ -395,7 +389,6 @@ impl SodaVizWriter {
         proximity_groups: &[ProximityGroup],
         annotations: &[(usize, Vec<AmbiguousAnnotation>)],
         target_name_map: &VecMap<String>,
-        query_lengths: &HashMap<usize, usize>,
     ) -> io::Result<()> {
         let mut target_stats_writer =
             BufWriter::new(File::create(self.viz_path.join("target_stats.html"))?);
@@ -407,7 +400,7 @@ impl SodaVizWriter {
         )?;
         let mut family_stats_writer =
             BufWriter::new(File::create(self.viz_path.join("family_stats.html"))?);
-        write_family_statistics(&mut family_stats_writer, &annotations, &query_lengths)?;
+        write_family_statistics(&mut family_stats_writer, &annotations)?;
         let mut inv_stats_writer =
             BufWriter::new(File::create(self.viz_path.join("inversion_stats.html"))?);
         write_inversion_statistics(&mut inv_stats_writer, &annotations)?;

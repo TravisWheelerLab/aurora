@@ -27,7 +27,6 @@ pub struct LinkInfo {
     #[allow(dead_code)]
     pub consensus_distance: isize,
     pub link_type: LinkType,
-    pub consensus_length: usize,
     pub unexplained_bases: usize,
     #[allow(dead_code)]
     pub neighbors: bool,
@@ -66,10 +65,8 @@ impl JoinEstimator for BayesianJoinEstimator {
         let (rel_con_dist, _join_type) = relative_consensus_distance(
             first_block,
             second_block,
-            ConsensusDistanceNormalization::WithUBAndLength(
-                link_info.unexplained_bases,
-                link_info.consensus_length,
-            ),
+            link_info.unexplained_bases,
+            ConsensusDistanceNormalization::None,
         );
 
         let join_score = self.join_prior.ln()
@@ -324,10 +321,8 @@ impl JoinStatisticsCollector for BayesianJoinStatistics {
         let (rel_con_dist, join_type) = relative_consensus_distance(
             first_block,
             second_block,
-            ConsensusDistanceNormalization::WithUBAndLength(
-                link_info.unexplained_bases,
-                link_info.consensus_length,
-            ),
+            link_info.unexplained_bases,
+            ConsensusDistanceNormalization::None,
         );
 
         if link_info.joinable {

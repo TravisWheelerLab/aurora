@@ -58,7 +58,7 @@ impl MatrixDef {
         let target_end = group.target_end.strict_add(include_entry_states as usize);
 
         // +1 for the skip state
-        let num_rows = group.alignments.len() + group.tandem_repeats.len() + 1;
+        let num_rows = group.alignments.len() + 1;
         // +1 for subtracting across the interval
         let num_cols = target_end - target_start + 1;
 
@@ -115,9 +115,6 @@ impl MatrixDef {
                         debug_assert!(ali.target_start < ali.target_end);
                         debug_assert!(ali.query_start > ali.query_end);
                     }
-                    Strand::Unset => {
-                        panic!("Alignment.strand is unset in call to MatrixDef::new()")
-                    }
                 }
 
                 for (target_char, query_char) in ali
@@ -131,9 +128,6 @@ impl MatrixDef {
                             match ali.strand {
                                 Strand::Forward => ali_consensus_position += 1,
                                 Strand::Reverse => ali_consensus_position -= 1,
-                                Strand::Unset => {
-                                    panic!("Alignment.strand is unset in call to MatrixDef::new()")
-                                }
                             }
                         }
                         _ => {
@@ -152,11 +146,6 @@ impl MatrixDef {
                                     match ali.strand {
                                         Strand::Forward => ali_consensus_position += 1,
                                         Strand::Reverse => ali_consensus_position -= 1,
-                                        Strand::Unset => {
-                                            panic!(
-                                            "Alignment.strand is unset in call to MatrixDef::new()"
-                                        )
-                                        }
                                     }
                                 }
                             }
@@ -165,27 +154,6 @@ impl MatrixDef {
                         }
                     }
                 }
-            });
-
-        group
-            .tandem_repeats
-            .iter()
-            .enumerate()
-            .for_each(|(repeat_idx, repeat)| {
-                // we place the tandem repeats after the alignments
-                let row_idx = group.alignments.len() + repeat_idx + 1;
-
-                let col_start = repeat.target_start - target_start;
-                let col_end = repeat.target_end - target_start;
-
-                col_range_by_logical_row[row_idx] = (col_start, col_end);
-
-                num_cells += col_end - col_start + 1;
-                (col_start..=col_end).for_each(|col_idx| {
-                    active_rows_by_col[col_idx].push(row_idx);
-                    consensus_positions_by_col[col_idx].push(INVALID_CONSENSUS_POSITION);
-                    ali_ids_by_col[col_idx].push(repeat.id);
-                });
             });
 
         Self {

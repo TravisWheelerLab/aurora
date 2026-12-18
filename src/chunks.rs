@@ -1,6 +1,6 @@
 use anyhow::Context;
 
-use crate::alignment::{Alignment, AlignmentData, TandemRepeat};
+use crate::alignment::{Alignment, AlignmentData};
 
 #[derive(Copy, Clone)]
 struct Interval {
@@ -23,7 +23,6 @@ pub struct ProximityGroup<'a> {
     pub target_start: usize,
     pub target_end: usize,
     pub alignments: &'a [Alignment],
-    pub tandem_repeats: &'a [TandemRepeat],
     pub line_start: usize,
     pub line_end: usize,
 }
@@ -91,15 +90,6 @@ impl<'a> ProximityGroup<'a> {
                     })
                     .collect();
 
-                // add intervals for each tandem repeat
-                target_group.tandem_repeats.iter().for_each(|r| {
-                    target_intervals.push(Interval {
-                        target_id: target_group.target_id,
-                        target_start: r.target_start,
-                        target_end: r.target_end,
-                    })
-                });
-
                 target_intervals.sort_by_key(|interval| interval.target_start);
 
                 let merged_intervals = target_intervals.iter().skip(1).fold(
@@ -116,7 +106,6 @@ impl<'a> ProximityGroup<'a> {
                 );
 
                 let mut ali_start_idx = 0usize;
-                let mut repeat_start_idx = 0usize;
 
                 merged_intervals.into_iter().map(move |interval| {
                     // find the index of the first alignment
@@ -130,21 +119,7 @@ impl<'a> ProximityGroup<'a> {
                         .unwrap_or((target_group.alignments.len(), &Alignment::default()))
                         .0;
 
-                    // find the index of the first repeat
-                    // that is outside of the interval
-                    let repeat_end_idx = target_group
-                        .tandem_repeats
-                        .iter()
-                        .enumerate()
-                        .skip(repeat_start_idx)
-                        .find(|(_, a)| a.target_start > interval.target_end)
-                        .unwrap_or((target_group.tandem_repeats.len(), &TandemRepeat::default()))
-                        .0;
-
                     let alignments = &target_group.alignments[ali_start_idx..ali_end_idx];
-
-                    let tandem_repeats =
-                        &target_group.tandem_repeats[repeat_start_idx..repeat_end_idx];
 
                     // if ali_start_idx and ali_end_idx are the same, that means there are no
                     // alignments in this region (i.e., it's just a region with tandem repeats)
@@ -169,13 +144,11 @@ impl<'a> ProximityGroup<'a> {
                         target_start: interval.target_start,
                         target_end: interval.target_end,
                         alignments,
-                        tandem_repeats,
                         line_start,
                         line_end,
                     };
 
                     ali_start_idx = ali_end_idx;
-                    repeat_start_idx = repeat_end_idx;
 
                     group
                 })
@@ -197,16 +170,6 @@ impl<'a> ProximityGroup<'a> {
 
 pub fn validate_groups(groups: &[ProximityGroup], join_distance: usize) -> bool {
     for (group_idx, group) in groups.iter().enumerate() {
-        for repeat in group.tandem_repeats {
-            if repeat.target_start < group.target_start || repeat.target_end > group.target_end {
-                eprintln!(
-                    "Repeat falls outside group range! Repeat: {:?}, Group Range: ({}, {})",
-                    repeat, group.target_start, group.target_end
-                );
-                return false;
-            }
-        }
-
         for ali in group.alignments {
             // check if any alignments are outside of the chunk boundaries
             if ali.target_start < group.target_start || ali.target_end > group.target_end {

@@ -1,20 +1,17 @@
+use std::io::Read;
 use std::io::{self, BufRead};
-use std::str::pattern::Pattern;
-use std::{collections::HashMap, io::Read};
 
 use itertools::Itertools;
 
-use crate::{
-    alignment::AlignmentDataBuilder, alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE,
-    sequence_store::SequenceStore, util::VecMap,
-};
+use crate::formats::FormatReader;
+use crate::{alignment::AlignmentDataBuilder, alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE};
 
 use super::{AlignmentFormat, FormatCheck, SeekableReader};
 
 pub struct FastaFormat {}
 
 impl AlignmentFormat for FastaFormat {
-    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck> {
+    fn format_check<T: SeekableReader + 'static>(reader: &mut T) -> anyhow::Result<FormatCheck<T>> {
         let mut start = String::new();
         match reader.take(1000).read_to_string(&mut start) {
             Ok(_) => {
@@ -23,7 +20,10 @@ impl AlignmentFormat for FastaFormat {
                     .map(|v| v.trim())
                     .any(|v| v.starts_with(">"))
                 {
-                    Ok(FormatCheck::Valid)
+                    Ok(FormatCheck::Valid(FormatReader {
+                        priority: 10,
+                        read: Box::new(read_fasta_file),
+                    }))
                 } else {
                     Ok(FormatCheck::Invalid(
                         "Unable to find fasta line start: '>'".to_string(),
@@ -37,21 +37,21 @@ impl AlignmentFormat for FastaFormat {
         }
     }
 
-    fn read<T: SeekableReader>(
-        reader: T,
-        alignment_builder: &mut AlignmentDataBuilder,
-    ) -> anyhow::Result<()> {
-        for entry in FastaParser::new(reader) {
-            let (name, seq) = entry?;
-
-            // TODO: Add alignment builder option that adds sequence to target or query if it already exists there...
-            // This will require a priority system...
-        }
-    }
-
     fn name() -> &'static str {
         "FASTA"
     }
+}
+
+fn read_fasta_file<T: SeekableReader>(
+    reader: T,
+    alignment_builder: &mut AlignmentDataBuilder,
+) -> anyhow::Result<()> {
+    for entry in FastaParser::new(reader) {
+        let (name, sequence) = entry?;
+        alignment_builder.add_sequence_if_exists(&name, 1, &sequence, true)?;
+    }
+
+    Ok(())
 }
 
 pub struct FastaParser<R: BufRead> {
@@ -71,11 +71,11 @@ impl<R: BufRead> FastaParser<R> {
 }
 
 fn next_fasta_item(
-    reader: impl BufRead,
+    reader: &mut impl BufRead,
     current_sequence_name: &mut Option<String>,
     current_sequence: &mut Vec<u8>,
 ) -> anyhow::Result<Option<(String, Vec<u8>)>> {
-    let result = None;
+    let mut result = None;
 
     while reader.read_until(b'>', current_sequence)? != 0 {
         let idx = if current_sequence_name.is_none() {
@@ -142,7 +142,7 @@ impl<R: BufRead> Iterator for FastaParser<R> {
 
     fn next(&mut self) -> Option<Self::Item> {
         next_fasta_item(
-            self.reader,
+            &mut self.reader,
             &mut self.current_sequence_name,
             &mut self.current_sequence,
         )
@@ -154,8 +154,6 @@ impl<R: BufRead> Iterator for FastaParser<R> {
 mod test {
     use super::*;
     use crate::alphabet::NucleotideByteUtils;
-    use crate::sequence_store::SequenceStore;
-    use crate::util::VecMap;
     use std::io::Cursor;
 
     #[test]
@@ -167,34 +165,12 @@ mod test {
         ];
 
         for fasta_str in fasta_strings {
-            let mut file = Cursor::new(fasta_str);
-            let targets: VecMap<String> = VecMap::new();
-            let queries: VecMap<String> = ["seq"].iter().map(|v| v.to_string()).collect();
-            let mut t_seqs = SequenceStore::new();
-            let mut q_seqs = SequenceStore::new();
-            let mut q_lengths = HashMap::new();
+            let file = Cursor::new(fasta_str);
+            let mut parser = FastaParser::new(file);
+            let (name, seq) = parser.next().expect("No sequence found!")?;
 
-            parse_fasta_file(
-                &mut file,
-                &targets,
-                &queries,
-                &mut t_seqs,
-                &mut q_seqs,
-                Some(&mut q_lengths),
-            )?;
-
-            assert_eq!(q_seqs.sequence_count(), 1);
-            assert_eq!(t_seqs.sequence_count(), 0);
-            assert_eq!(q_lengths.get(&0), Some(&10));
-            assert_eq!(
-                q_seqs
-                    .into_index()
-                    .find(0, 1, 10)
-                    .unwrap()
-                    .1
-                    .to_debug_utf8_string(),
-                "ATGCNATGAT"
-            );
+            assert_eq!(name, "seq");
+            assert_eq!(seq.to_debug_utf8_string(), "ATGCNATGAT");
         }
 
         Ok(())

@@ -47,7 +47,7 @@ use chunks::ProximityGroup;
 
 use anyhow::{Context, Ok, Result};
 use clap::{
-    ArgAction::{self, Append},
+    ArgAction::{self},
     Args, Parser,
 };
 use itertools::Itertools;
@@ -78,7 +78,7 @@ static GLOBAL: Jemalloc = Jemalloc;
 #[command(about = "Aurora is a tool that performs biological sequence annotation adjudication.")]
 pub struct AuroraArgs {
     /// The path to input files, including annotations and also sequences.
-    #[arg(required=true, short="i", long, num_args = 1.., value_name = "path")]
+    #[arg(required=true, short='i', long, num_args = 1.., value_name = "path")]
     input: Vec<String>,
 
     /// The path to substitution matrices
@@ -349,24 +349,13 @@ fn main() -> Result<()> {
     let mut args = AuroraArgs::parse();
     let viz_args = &mut args.visualization_args;
 
-    let alignment_data = load_alignments(
-        &args.alignments,
-        &args.simple_repeat_args.simple_repeats,
-        &args.matrices,
-    )?;
+    let alignment_data = load_alignments(&args.input, &args.matrices)?;
 
     let proximity_groups = ProximityGroup::from_alignment_data(
         &alignment_data,
         args.annotation_args.target_join_distance,
     )
     .into_iter()
-    .filter(|g| {
-        if args.simple_repeat_args.exclude_isolated_simple_repeats {
-            !g.alignments.is_empty()
-        } else {
-            true
-        }
-    })
     .collect_vec();
 
     if let Some(path) = &args.io_args.regions_path {
@@ -476,14 +465,7 @@ fn main() -> Result<()> {
     }
 
     soda_viz
-        .map(|v| {
-            v.finalize(
-                &proximity_groups,
-                &results,
-                &alignment_data.target_name_map,
-                &alignment_data.query_lengths,
-            )
-        })
+        .map(|v| v.finalize(&proximity_groups, &results, &alignment_data.target_name_map))
         .transpose()
         .context("Failed to finalize visual!")?;
 

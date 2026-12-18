@@ -239,7 +239,12 @@ impl BedRecord {
             chrom_end: group.visual_end,
             name: group.query.clone(),
             score: 0,
-            strand: *group.strands.first().unwrap_or(&Strand::Unset),
+            strand: group
+                .strands
+                .first()
+                .copied()
+                .flatten()
+                .unwrap_or(Strand::Forward),
             thick_start: group.align_start,
             thick_end: group.align_end,
             block_count: 2 + group.aligned.len() + group.inner.len(),

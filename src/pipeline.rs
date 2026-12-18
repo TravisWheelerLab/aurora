@@ -53,50 +53,30 @@ pub fn to_annotations(
                 annotations: s
                     .annotated
                     .iter()
-                    .map(|a| {
-                        SimpleAnnotation {
-                            target_start: a.col_start
-                                + proximity_group.target_start.strict_sub(target_shift),
-                            target_end: a.col_end
-                                + proximity_group.target_start.strict_sub(target_shift),
-                            query_id: a.query_id.unwrap_or(0),
-                            query_name: match a.row_idx {
-                                // 0 is the skip state row
-                                // then 1..=(num_assemblies) are alignment rows
-                                // so anything >(num_assemblies) is a tandem repeat
-                                r if r > proximity_group.alignments.len() => {
-                                    //
-                                    let tandem_repeat_idx =
-                                        a.row_idx - proximity_group.alignments.len() - 1;
-                                    let repeat = &proximity_group.tandem_repeats[tandem_repeat_idx];
-                                    format!(
-                                        "({}:{})#tandem-repeat",
-                                        repeat.period, repeat.consensus_pattern,
-                                    )
-                                }
-                                _ => alignment_data
-                                    .query_name_map
-                                    .get(a.query_id.expect("Annotation has no query id!"))
-                                    .clone(),
-                            },
-                            query_start: a.query_start,
-                            query_end: a.query_end,
-                            strand: if a.row_idx > 0
-                                && a.row_idx <= proximity_group.alignments.len()
-                            {
-                                proximity_group.alignments[a.row_idx - 1].strand
-                            } else {
-                                Strand::Forward
-                            },
-                            kimura80: if a.row_idx > 0
-                                && a.row_idx <= proximity_group.alignments.len()
-                            {
-                                proximity_group.alignments[a.row_idx - 1]
-                                    .kimura80(a.query_start, a.query_end)
-                            } else {
-                                0.0
-                            },
-                        }
+                    .map(|a| SimpleAnnotation {
+                        target_start: a.col_start
+                            + proximity_group.target_start.strict_sub(target_shift),
+                        target_end: a.col_end
+                            + proximity_group.target_start.strict_sub(target_shift),
+                        query_id: a.query_id.unwrap_or(0),
+                        query_name: alignment_data
+                            .query_name_map
+                            .get(a.query_id.expect("Annotation has no query id!"))
+                            .clone(),
+                        query_start: a.query_start,
+                        query_end: a.query_end,
+                        strand: if a.row_idx > 0 && a.row_idx <= proximity_group.alignments.len() {
+                            proximity_group.alignments[a.row_idx - 1].strand
+                        } else {
+                            Strand::Forward
+                        },
+                        kimura80: if a.row_idx > 0 && a.row_idx <= proximity_group.alignments.len()
+                        {
+                            proximity_group.alignments[a.row_idx - 1]
+                                .kimura80(a.query_start, a.query_end)
+                        } else {
+                            0.0
+                        },
                     })
                     .collect_vec(),
                 confidence,
@@ -198,7 +178,6 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
     windowed_score(
         &mut confidence_matrix,
         proximity_group.alignments,
-        proximity_group.tandem_repeats,
         &alignment_data.substitution_matrices,
         &background,
         annot_args.score_window_size,
@@ -213,7 +192,6 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
                 &matrix_def,
                 viz_writer,
                 proximity_group.alignments,
-                proximity_group.tandem_repeats,
                 &alignment_data.substitution_matrices,
                 &background,
                 args.annotation_args.skip_state_percent_identity,
@@ -280,12 +258,8 @@ pub fn run_naive_trace<T: JoinStatisticsCollector>(
         }
     }
 
-    let query_join_statistics = gather_join_statistics(
-        proximity_group,
-        &segments,
-        &alignment_data.query_lengths,
-        &args.annotation_args,
-    );
+    let query_join_statistics =
+        gather_join_statistics(proximity_group, &segments, &args.annotation_args);
 
     NaiveTraceResults {
         trace_segments: simple_trace,
@@ -317,7 +291,6 @@ pub fn run_history_trace<T: JoinEstimator, S: JoinStatisticsCollector>(
         &trace_statistics.query_statistics,
         &naive_trace.score_params,
         &args.annotation_args,
-        &alignment_data.query_lengths,
     );
 
     let history = history_viterbi_on_segments(

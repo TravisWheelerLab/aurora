@@ -5,45 +5,44 @@ mod fasta;
 mod ultra;
 
 use crate::alignment::AlignmentDataBuilder;
-use crate::{alignment::AlignmentData, substitution_matrix::SubstitutionMatrix, util::VecMap};
+use crate::{alignment::AlignmentData, substitution_matrix::SubstitutionMatrix};
 use anyhow::{self, Context};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-pub enum FormatCheck {
-    // The priority...
-    Valid,
-    Invalid(String),
-}
-
 pub trait SeekableReader: BufRead + Read + Seek {}
 impl<T: BufRead + Seek + Read> SeekableReader for T {}
 
+pub struct FormatReader<T: SeekableReader> {
+    pub priority: i32,
+    pub read: Box<dyn Fn(T, &mut AlignmentDataBuilder) -> anyhow::Result<()>>,
+}
+
+pub enum FormatCheck<T: SeekableReader> {
+    // The priority...
+    Valid(FormatReader<T>),
+    Invalid(String),
+}
+
 pub trait AlignmentFormat {
-    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck>;
-
-    fn read<T: SeekableReader>(
-        reader: T,
-        alignment_builder: &mut AlignmentDataBuilder,
-    ) -> anyhow::Result<()>;
-
+    fn format_check<T: SeekableReader + 'static>(reader: &mut T) -> anyhow::Result<FormatCheck<T>>;
     fn name() -> &'static str;
 }
 
 macro_rules! _try_formats_helper {
-    ($vec:ident, $reader:ident, $alignment_builder:ident, [$format:ty, $($formats:ty),+]) => {
-        _try_formats_helper!($vec, $reader, $alignment_builder, [$format]);
-        _try_formats_helper!($vec, $reader, $alignment_builder, [$($formats),+]);
+    ($vec:ident, $reader:ident, [$format:ty, $($formats:ty),+]) => {
+        _try_formats_helper!($vec, $reader, [$format]);
+        _try_formats_helper!($vec, $reader, [$($formats),+]);
     };
-    ($vec:ident, $reader:ident, $alignment_builder:ident, [$format:ty]) => {
-        let format_indicator = <$format>::format_check(&mut $reader)?;
+    ($vec:ident, $reader:ident, [$format:ty]) => {
+        let format_indicator = <$format>::format_check($reader)?;
 
         $reader.seek(SeekFrom::Start(0))?;
 
         match format_indicator {
-            FormatCheck::Valid => {
-                return <$format>::read($reader, &mut $alignment_builder);
+            FormatCheck::Valid(format_reader) => {
+                return Ok(format_reader);
             },
             FormatCheck::Invalid(err_msg) => {
                 $vec.push(format!("{} not recognized due to: '{}'", <$format>::name(), err_msg));
@@ -53,15 +52,16 @@ macro_rules! _try_formats_helper {
 }
 
 macro_rules! try_formats {
-    ($reader:ident, $alignment_builder:ident, [$($formats:ty),+]) => {
-    || -> anyhow::Result<()> {
-        let mut error_vec = Vec::new();
+    ($reader:ident, [$($formats:ty),+]) => {{
+        fn _perform_read<T: SeekableReader + 'static>(reader: &mut T) -> anyhow::Result<FormatReader<T>> {
+            let mut error_vec = Vec::new();
 
-        _try_formats_helper!(error_vec, $reader, $alignment_builder, [$($formats),+]);
+            _try_formats_helper!(error_vec, reader, [$($formats),+]);
 
-        Err(anyhow::anyhow!(format!("Unrecognized format. Details:\n{}", error_vec.join("\n"))))
-    }()
-    };
+            Err(anyhow::anyhow!(format!("Unrecognized format. Details:\n{}", error_vec.join("\n"))))
+        }
+        _perform_read(&mut $reader)
+    }};
 }
 
 fn validate_alignment_data(alignment_data: &AlignmentData) -> bool {
@@ -74,29 +74,11 @@ fn validate_alignment_data(alignment_data: &AlignmentData) -> bool {
             return false;
         }
 
-        if !t_grp
-            .tandem_repeats
-            .is_sorted_by(|a, b| a.target_start <= b.target_start)
-        {
-            eprintln!("Tandem repeats are not sorted!");
-            return false;
-        }
-
         for ali in t_grp.alignments.iter() {
             if ali.target_start < t_grp.target_start || ali.target_end > t_grp.target_end {
                 eprintln!(
                     "Alignment not within target group bounds! Alignment: {}, Target Range: ({}, {})",
                     ali, t_grp.target_start, t_grp.target_end
-                );
-                return false;
-            }
-        }
-
-        for repeat in t_grp.tandem_repeats.iter() {
-            if repeat.target_start < t_grp.target_start || repeat.target_end > t_grp.target_end {
-                eprintln!(
-                    "Repeat not within target group bounds! Repeat: {:?}, Target Range: ({}, {})",
-                    repeat, t_grp.target_start, t_grp.target_end
                 );
                 return false;
             }
@@ -110,7 +92,7 @@ pub fn load_alignments(
     inputs: &[impl AsRef<Path>],
     matrices: &impl AsRef<Path>,
 ) -> anyhow::Result<AlignmentData> {
-    let mut readers = inputs
+    let readers = inputs
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -123,22 +105,34 @@ pub fn load_alignments(
         })
         .collect::<anyhow::Result<Vec<BufReader<File>>>>()?;
 
-    let substitution_matrices: VecMap<SubstitutionMatrix> =
-        SubstitutionMatrix::parse(File::open(matrices.as_ref()).context(format!(
-            "failed to load substitution matricies file: '{}'",
-            matrices.as_ref().to_str().unwrap_or("?")
-        ))?)?
-        .into_iter()
-        .collect();
-
     let mut alignment_builder = AlignmentDataBuilder::new();
 
-    for reader in readers.into_iter() {
+    for matrix in SubstitutionMatrix::parse(File::open(matrices.as_ref()).context(format!(
+        "failed to load substitution matricies file: '{}'",
+        matrices.as_ref().to_str().unwrap_or("?")
+    ))?)? {
+        alignment_builder.add_substitution_matrix(matrix);
+    }
+
+    type FormatReturn = anyhow::Result<Vec<(BufReader<File>, FormatReader<BufReader<File>>)>>;
+
+    let mut format_readers = FormatReturn::from_iter(readers.into_iter().map(|mut r| {
         try_formats!(
-            reader,
-            alignment_builder,
-            [bpaf::BPAFFormat, caf::CAFFormat, blastxml::BlastXMLFormat]
-        )?;
+            r,
+            [
+                bpaf::BPAFFormat,
+                caf::CAFFormat,
+                blastxml::BlastXMLFormat,
+                fasta::FastaFormat
+            ]
+        )
+        .map(|v| (r, v))
+    }))?;
+
+    format_readers.sort_by_key(|v| v.1.priority);
+
+    for (reader, format_reader) in format_readers.into_iter() {
+        format_reader.read.as_ref()(reader, &mut alignment_builder)?;
     }
 
     let alignment_data: AlignmentData = alignment_builder.try_into()?;

@@ -3,7 +3,7 @@ use crate::alignment::{
     RawSequences, Strand,
 };
 use crate::alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE;
-use crate::formats::{AlignmentFormat, FormatCheck, SeekableReader};
+use crate::formats::{AlignmentFormat, FormatCheck, FormatReader, SeekableReader};
 use anyhow::Ok;
 use quick_xml::de::from_reader;
 use serde::{Deserialize, Serialize};
@@ -122,78 +122,81 @@ fn parse_gapped_sequence_string(seq: &str) -> Result<Vec<u8>, anyhow::Error> {
 }
 
 impl AlignmentFormat for BlastXMLFormat {
-    fn format_check<T: SeekableReader>(reader: &mut T) -> anyhow::Result<FormatCheck> {
+    fn format_check<T: SeekableReader + 'static>(reader: &mut T) -> anyhow::Result<FormatCheck<T>> {
         let blast_output: Result<BlastOutputValidator, _> = from_reader(reader);
 
         match blast_output {
-            Result::Ok(_) => Ok(FormatCheck::Valid),
+            Result::Ok(_) => Ok(FormatCheck::Valid(FormatReader {
+                priority: 0,
+                read: Box::new(read_blastxml),
+            })),
             Result::Err(err) => Ok(FormatCheck::Invalid(err.to_string())),
         }
-    }
-
-    fn read<T: SeekableReader>(
-        reader: T,
-        alignment_builder: &mut AlignmentDataBuilder,
-    ) -> anyhow::Result<()> {
-        let BlastOutput::BlastOutputTag { params, iterations } = from_reader(reader)?;
-        let matrix_name = &params.value.matrix;
-
-        for iteration in iterations.value.iter() {
-            for hit in iteration.hits.value.iter() {
-                for hsp in hit.high_scoring_pairs.value.iter() {
-                    let strand = if hsp.query_start <= hsp.query_end {
-                        Strand::Forward
-                    } else {
-                        Strand::Reverse
-                    };
-
-                    let RawSequences {
-                        target_seq,
-                        query_seq,
-                        cigar,
-                    } = digital_nucleotides_to_original_sequences(
-                        parse_gapped_sequence_string(&hsp.target_sequence)?,
-                        parse_gapped_sequence_string(&hsp.query_sequence)?,
-                        strand,
-                    );
-
-                    if hsp.target_start > hsp.target_end {
-                        return Err(anyhow::anyhow!(
-                            "Alignments file has a backward target sequence. Start: {}, End: {}.",
-                            hsp.target_start,
-                            hsp.target_end
-                        ));
-                    }
-
-                    alignment_builder.add_target_sequence(
-                        &iteration.target_name,
-                        hsp.target_start,
-                        &target_seq,
-                    );
-                    alignment_builder.add_query_sequence(
-                        &hit.query_name,
-                        hsp.query_start.min(hsp.query_end),
-                        &query_seq,
-                    )?;
-
-                    alignment_builder.add_alignment(AlignmentInfo {
-                        query_name: &hit.query_name,
-                        target_name: &iteration.target_name,
-                        matrix_name: matrix_name,
-                        cigar,
-                        target_start: hsp.target_start,
-                        query_start: hsp.query_start,
-                        strand,
-                        query_wrap: QueryWrapMode::Disabled,
-                    })?;
-                }
-            }
-        }
-
-        Ok(())
     }
 
     fn name() -> &'static str {
         "BLAST_XML"
     }
+}
+
+fn read_blastxml<T: SeekableReader>(
+    reader: T,
+    alignment_builder: &mut AlignmentDataBuilder,
+) -> anyhow::Result<()> {
+    let BlastOutput::BlastOutputTag { params, iterations } = from_reader(reader)?;
+    let matrix_name = &params.value.matrix;
+
+    for iteration in iterations.value.iter() {
+        for hit in iteration.hits.value.iter() {
+            for hsp in hit.high_scoring_pairs.value.iter() {
+                let strand = if hsp.query_start <= hsp.query_end {
+                    Strand::Forward
+                } else {
+                    Strand::Reverse
+                };
+
+                let RawSequences {
+                    target_seq,
+                    query_seq,
+                    cigar,
+                } = digital_nucleotides_to_original_sequences(
+                    parse_gapped_sequence_string(&hsp.target_sequence)?,
+                    parse_gapped_sequence_string(&hsp.query_sequence)?,
+                    strand,
+                );
+
+                if hsp.target_start > hsp.target_end {
+                    return Err(anyhow::anyhow!(
+                        "Alignments file has a backward target sequence. Start: {}, End: {}.",
+                        hsp.target_start,
+                        hsp.target_end
+                    ));
+                }
+
+                alignment_builder.add_target_sequence(
+                    &iteration.target_name,
+                    hsp.target_start,
+                    &target_seq,
+                );
+                alignment_builder.add_query_sequence(
+                    &hit.query_name,
+                    hsp.query_start.min(hsp.query_end),
+                    &query_seq,
+                )?;
+
+                alignment_builder.add_alignment(AlignmentInfo {
+                    query_name: &hit.query_name,
+                    target_name: &iteration.target_name,
+                    matrix_name: matrix_name,
+                    cigar,
+                    target_start: hsp.target_start,
+                    query_start: hsp.query_start,
+                    strand,
+                    query_wrap: QueryWrapMode::Disabled,
+                })?;
+            }
+        }
+    }
+
+    Ok(())
 }

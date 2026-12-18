@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use itertools::Itertools;
 use serde::{Serialize, Serializer};
 
@@ -43,7 +41,7 @@ pub struct BlockGroup {
     pub visual_end: usize,
     pub align_start: usize,
     pub align_end: usize,
-    pub strands: Vec<Strand>,
+    pub strands: Vec<Option<Strand>>,
     pub query: String,
     pub target: String,
     pub left: Block,
@@ -53,10 +51,7 @@ pub struct BlockGroup {
 }
 
 impl BlockGroup {
-    pub fn from_joined_annotations(
-        joins: &mut [&AmbiguousAnnotation],
-        query_lengths: &HashMap<usize, usize>,
-    ) -> Self {
+    pub fn from_joined_annotations(joins: &mut [&AmbiguousAnnotation]) -> Self {
         joins.sort_by_key(|a| a.get_target_bounds().0);
 
         let first = joins.first().unwrap();
@@ -112,20 +107,14 @@ impl BlockGroup {
         let align_start = first_bounds.0;
         let align_end = last_bounds.1;
 
-        // TODO: off by one?
         // the visual start is (<target start> - <num unaligned model positions to the left>)
-        // *note: saturating sub for the rare case in which the
-        //        alignment is at the start of the chromosome
         let visual_start = first
             .annotations
             .iter()
             .map(|a| {
                 let to_left = if matches!(a.strand, Strand::Reverse) {
-                    if let Some(&query_length) = query_lengths.get(&a.query_id) {
-                        query_length.saturating_sub(a.query_start)
-                    } else {
-                        0
-                    }
+                    // Don't know the length of the query, assume 0 is leftover...
+                    0
                 } else {
                     a.query_start
                 };
@@ -140,11 +129,8 @@ impl BlockGroup {
                 let to_right = if matches!(a.strand, Strand::Reverse) {
                     a.query_end
                 } else {
-                    if let Some(&query_length) = query_lengths.get(&a.query_id) {
-                        query_length.saturating_sub(a.query_end)
-                    } else {
-                        0
-                    }
+                    // Don't know the length of the query, assume 0 leftover...
+                    0
                 };
                 align_end + to_right
             })
@@ -161,7 +147,7 @@ impl BlockGroup {
         let right = Block {
             id: id_fn(),
             start: align_end,
-            // TODO: need model length information to get this
+            // need model length information to get this correct, we use valid but not exactly correct value instead.
             end: visual_end,
             query_length: None,
         };
@@ -175,7 +161,7 @@ impl BlockGroup {
                     .iter()
                     .map(|v| v.strand)
                     .all_equal_value()
-                    .unwrap_or(Strand::Unset)
+                    .ok()
             })
             .collect_vec();
 
@@ -195,7 +181,7 @@ impl BlockGroup {
         }
     }
 
-    fn bed_description_to_strands(bed: &BedRecord, expected_entries: usize) -> Vec<Strand> {
+    fn bed_description_to_strands(bed: &BedRecord, expected_entries: usize) -> Vec<Option<Strand>> {
         let desc_entires = bed
             .description
             .split(",")
@@ -205,15 +191,15 @@ impl BlockGroup {
                     None
                 } else {
                     match elems[8] {
-                        "C" => Some(Strand::Reverse),
-                        _ => Some(Strand::from_str(elems[8])),
+                        "C" => Some(Some(Strand::Reverse)),
+                        _ => Some(Some(Strand::from_str(elems[8]))),
                     }
                 }
             })
             .collect_vec();
 
         if desc_entires.len() != expected_entries {
-            vec![bed.strand; expected_entries]
+            vec![Some(bed.strand); expected_entries]
         } else {
             desc_entires
         }

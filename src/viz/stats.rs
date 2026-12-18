@@ -252,7 +252,6 @@ pub fn write_target_statistics(
 pub fn write_family_statistics(
     stats_writer: &mut impl Write,
     region_annotations: &[(usize, Vec<AmbiguousAnnotation>)],
-    query_lengths: &HashMap<usize, usize>,
 ) -> std::io::Result<()> {
     let mut family_stats = HashMap::<&String, FamilyInfo>::new();
 
@@ -267,12 +266,12 @@ pub fn write_family_statistics(
                     if let Some(&(prior_annot, prior_query_idx)) = prior_elem.get(&query.query_id) {
                         let block_c = Block::from_annotation(amb_annot, query_idx, 0);
                         let block_p = Block::from_annotation(prior_annot, prior_query_idx, 0);
-                        let q_len = *query_lengths.get(&query.query_id).unwrap_or(&1);
 
                         let (c_dist, _join_type) = relative_consensus_distance(
                             &block_p,
                             &block_c,
-                            ConsensusDistanceNormalization::WithLength(q_len),
+                            0,
+                            ConsensusDistanceNormalization::None,
                         );
                         let t_dist = block_target_distance(&block_p, &block_c) as f64;
                         let d_dist = (block_c.kimura80 - block_p.kimura80).abs();
