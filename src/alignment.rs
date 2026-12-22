@@ -602,20 +602,26 @@ impl AlignmentDataBuilder {
         let name_s = name.to_string();
 
         if let Some(query_id) = self.query_name_map.key(&name_s) {
-            self.query_sequences.add_sequence(query_id, start, sequence);
+            self.query_sequences
+                .add_sequence(query_id, start, sequence)?;
             if is_full_length {
                 self.query_length_hints.insert(query_id, sequence.len());
             }
         }
         if let Some(target_id) = self.target_name_map.key(&name_s) {
             self.target_sequences
-                .add_sequence(target_id, start, sequence);
+                .add_sequence(target_id, start, sequence)?;
         }
 
         Ok(())
     }
 
-    pub fn add_target_sequence(&mut self, name: &str, start: usize, sequence: &[u8]) {
+    pub fn add_target_sequence(
+        &mut self,
+        name: &str,
+        start: usize,
+        sequence: &[u8],
+    ) -> anyhow::Result<()> {
         let target_id = self.target_name_map.insert(name.to_string());
         if target_id > self.target_groups.len() {
             self.target_groups.push(TargetGroup {
@@ -626,7 +632,9 @@ impl AlignmentDataBuilder {
             });
         }
         self.target_sequences
-            .add_sequence(target_id, start, sequence);
+            .add_sequence(target_id, start, sequence)?;
+
+        Ok(())
     }
 
     pub fn add_query_sequence(
@@ -642,7 +650,8 @@ impl AlignmentDataBuilder {
         }
 
         let query_id = self.query_name_map.insert(name.to_string());
-        self.query_sequences.add_sequence(query_id, start, sequence);
+        self.query_sequences
+            .add_sequence(query_id, start, sequence)?;
 
         Ok(())
     }

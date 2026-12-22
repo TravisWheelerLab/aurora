@@ -1,9 +1,9 @@
 use super::letters::decode_entry;
 use super::test_writer::*;
 use super::*;
-use crate::alignment::Strand;
 use crate::sequence_store::SequenceStore;
 use crate::uleb::CigarSegment;
+use crate::{alignment::Strand, sequence_store::SequenceMismatchError};
 use rand::{rngs::Xoshiro256PlusPlus, RngExt, SeedableRng};
 use std::io::{Cursor, Seek, SeekFrom};
 
@@ -669,7 +669,9 @@ fn stored_letters() -> anyhow::Result<()> {
     );
 
     // Stretches land at the right coordinates in a sequence store.
-    let index = SequenceStore::from_iter(targets).into_index();
+    let index = Result::<SequenceStore, SequenceMismatchError>::from_iter(targets)
+        .unwrap()
+        .into_index();
     let found = index.find(2, 11, 12).unwrap();
     assert_eq!(found.0, 11);
     assert_eq!(found.1, b"NA");

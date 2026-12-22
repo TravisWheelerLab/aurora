@@ -6,7 +6,7 @@ use crate::formats::bpaf::data::BPAFError;
 use crate::formats::bpaf::sequence_extension::decode_sequence;
 use crate::formats::bpaf::utils::read_le_from_array;
 use crate::formats::SeekableReader;
-use crate::sequence_store::SequenceStore;
+use crate::sequence_store::{SequenceMismatchError, SequenceStore};
 use std::io::SeekFrom;
 
 /// A stretch of stored letters. `start` is the 1-based coordinate of its first letter, matching
@@ -30,15 +30,15 @@ pub struct StoredSequence {
     pub stretches: Vec<SequenceStretch>,
 }
 
-impl FromIterator<StoredSequence> for SequenceStore {
+impl FromIterator<StoredSequence> for Result<SequenceStore, SequenceMismatchError> {
     fn from_iter<T: IntoIterator<Item = StoredSequence>>(iter: T) -> Self {
         let mut store = SequenceStore::new();
         for entry in iter {
             for stretch in entry.stretches {
-                store.add_sequence(entry.sequence_id, stretch.start, &stretch.sequence);
+                store.add_sequence(entry.sequence_id, stretch.start, &stretch.sequence)?;
             }
         }
-        store
+        Ok(store)
     }
 }
 

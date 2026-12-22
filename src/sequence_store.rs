@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use crate::alphabet::NucleotideByteUtils;
+use thiserror::Error;
 
 pub struct SequenceStore {
     sequences: HashMap<usize, BTreeMap<usize, Vec<u8>>>,
@@ -11,7 +11,7 @@ pub struct SequenceIndex {
     sequences: HashMap<usize, Vec<Arc<(usize, Vec<u8>)>>>,
 }
 
-fn debug_check_sequences_match(
+fn check_sequence_segments_match(
     s1: &[u8],
     s1_start: usize,
     s1_end: usize,
@@ -26,16 +26,14 @@ fn debug_check_sequences_match(
         return true;
     }
 
-    if s1[s_high - s1_start..=e_low - s1_start] == s2[s_high - s2_start..=e_low - s2_start] {
-        true
-    } else {
-        eprintln!(
-            "{}\n{}",
-            s1[s_high - s1_start..=e_low - s1_start].to_debug_utf8_string(),
-            s2[s_high - s2_start..=e_low - s2_start].to_debug_utf8_string()
-        );
-        false
-    }
+    s1[s_high - s1_start..=e_low - s1_start] == s2[s_high - s2_start..=e_low - s2_start]
+}
+
+#[derive(Debug, Error)]
+#[error("Sequence chunk {sequence_id} starting at {start} did not match overlapping chunks.")]
+pub struct SequenceMismatchError {
+    pub sequence_id: usize,
+    pub start: usize,
 }
 
 impl SequenceStore {
@@ -45,9 +43,14 @@ impl SequenceStore {
         }
     }
 
-    pub fn add_sequence(&mut self, sequence_id: usize, start: usize, sequence: &[u8]) {
+    pub fn add_sequence(
+        &mut self,
+        sequence_id: usize,
+        start: usize,
+        sequence: &[u8],
+    ) -> Result<(), SequenceMismatchError> {
         if sequence.len() == 0 {
-            return;
+            return Ok(());
         }
         let end = start + sequence.len() - 1;
         let entry = self
@@ -79,19 +82,23 @@ impl SequenceStore {
 
         for (other_start, other_end) in overlaps.iter() {
             if let Some(seq) = entry.remove(other_start) {
-                debug_assert!(debug_check_sequences_match(
+                if !check_sequence_segments_match(
                     sequence,
                     start,
                     end,
                     &seq,
                     *other_start,
-                    *other_end
-                ));
+                    *other_end,
+                ) {
+                    return Err(SequenceMismatchError { sequence_id, start });
+                }
                 new_seq[other_start - new_start..=other_end - new_start].copy_from_slice(&seq);
             }
         }
 
         entry.insert(new_start, new_seq);
+
+        Ok(())
     }
 
     #[allow(unused)]

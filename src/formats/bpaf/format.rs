@@ -100,7 +100,7 @@ fn read_bpaf_v0<T: SeekableReader>(
                 target_name,
                 1,
                 &utf8_to_digital_nucleotides(seq.sequence.iter().copied())?,
-            );
+            )?;
         }
     }
 

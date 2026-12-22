@@ -84,7 +84,7 @@ fn read_bpaf_v1<T: SeekableReader>(
                 &target_entry.name,
                 seq_span.start,
                 &utf8_to_digital_nucleotides(seq_span.sequence.iter().copied())?,
-            );
+            )?;
         }
 
         target_names.push(target_entry.name);

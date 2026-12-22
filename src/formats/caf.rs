@@ -138,7 +138,7 @@ pub fn read_caf<T: SeekableReader>(
 
         let substitution_matrix_name = tokens[17].to_string();
 
-        alignment_builder.add_target_sequence(&target_name, target_start, &target_seq);
+        alignment_builder.add_target_sequence(&target_name, target_start, &target_seq)?;
         alignment_builder.add_query_sequence(&query_name, query_start, &query_seq)?;
 
         alignment_builder.add_alignment(AlignmentInfo {

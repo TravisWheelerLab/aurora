@@ -178,7 +178,7 @@ fn read_blastxml<T: SeekableReader>(
                     &iteration.target_name,
                     hsp.target_start,
                     &target_seq,
-                );
+                )?;
                 alignment_builder.add_query_sequence(
                     &hit.query_name,
                     hsp.query_start.min(hsp.query_end),

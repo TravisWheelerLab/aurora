@@ -6,7 +6,6 @@ use crate::formats::bpaf::sequence_extension;
 use crate::{
     alignment::Strand,
     formats::SeekableReader,
-    sequence_store::SequenceStore,
     uleb::{self, Cigar, CigarIterator, CigarSegment},
 };
 use std::io::{self, SeekFrom};
@@ -453,18 +452,6 @@ impl<R: SeekableReader> BPAFReader<R> {
                     .map(|(i, r)| r.map(|v| parse_bpaf_record(v, i)).flatten()),
             )
             .take_while(|r| r.is_ok())
-    }
-}
-
-impl FromIterator<SequenceEntry> for SequenceStore {
-    fn from_iter<T: IntoIterator<Item = SequenceEntry>>(iter: T) -> Self {
-        let mut seq_store = SequenceStore::new();
-
-        for (seq_id, entry) in iter.into_iter().enumerate() {
-            seq_store.add_sequence(seq_id, 0, &entry.sequence);
-        }
-
-        seq_store
     }
 }
 
