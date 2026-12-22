@@ -325,6 +325,7 @@ impl Alignment {
             |v| matches!(v, CigarSegment::QueryGap(_)),
             start - offset,
             end + 1 - offset,
+            // If wrapping offset is typically 1...
             self.wrap_query_past.map(|v| v + 1 - offset),
         )
     }
@@ -535,7 +536,7 @@ pub enum QueryWrapMode {
     Disabled,
     End,
     #[allow(unused)]
-    // Inclusive end index...
+    // Inclusive end index... 1-based...
     PastIndex(usize),
 }
 
@@ -786,7 +787,6 @@ impl TryFrom<AlignmentDataBuilder> for AlignmentData {
                             .query_length_hints
                             .get(&al.query_id)
                             .copied()
-                            .map(|v| v.saturating_sub(1))
                             .ok_or_else(|| {
                                 anyhow::anyhow!(
                                     "No length information provided for query {}, which is required for the provided circular alignment.",
@@ -804,7 +804,8 @@ impl TryFrom<AlignmentDataBuilder> for AlignmentData {
                     (q_start, q_end)
                 };
 
-                if request_q_start >= request_q_end {
+                // Equal is valid as range here is inclusive (includes end index)...
+                if request_q_start > request_q_end {
                     return Err(anyhow::anyhow!(
                         "Invalid query request range, query start for annotation is past the end of the consensus. Query: {}, start: {}, end: {}.",
                         query_name_map.get(al.query_id),
