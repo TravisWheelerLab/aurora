@@ -535,7 +535,8 @@ pub enum QueryWrapMode {
     Disabled,
     End,
     #[allow(unused)]
-    At(usize),
+    // Inclusive end index...
+    PastIndex(usize),
 }
 
 #[derive(Default)]
@@ -623,7 +624,7 @@ impl AlignmentDataBuilder {
         sequence: &[u8],
     ) -> anyhow::Result<()> {
         let target_id = self.target_name_map.insert(name.to_string());
-        if target_id > self.target_groups.len() {
+        if target_id >= self.target_groups.len() {
             self.target_groups.push(TargetGroup {
                 target_id,
                 target_start: 0,
@@ -652,7 +653,6 @@ impl AlignmentDataBuilder {
         let query_id = self.query_name_map.insert(name.to_string());
         self.query_sequences
             .add_sequence(query_id, start, sequence)?;
-
         Ok(())
     }
 
@@ -681,7 +681,7 @@ impl AlignmentDataBuilder {
         let target_id = self
             .target_name_map
             .insert(alignment_info.target_name.to_string());
-        if target_id > self.target_groups.len() {
+        if target_id >= self.target_groups.len() {
             self.target_groups.push(TargetGroup {
                 target_id,
                 target_start: 0,
@@ -711,8 +711,8 @@ impl AlignmentDataBuilder {
             return Err(anyhow::anyhow!("Query alignment has length of 0!"));
         }
 
-        if let QueryWrapMode::At(v) = alignment_info.query_wrap {
-            if v <= alignment_info.query_start {
+        if let QueryWrapMode::PastIndex(v) = alignment_info.query_wrap {
+            if v < alignment_info.query_start {
                 return Err(anyhow::anyhow!("Query wraparound value is invalid!"));
             }
         }
@@ -780,12 +780,13 @@ impl TryFrom<AlignmentDataBuilder> for AlignmentData {
 
                 al.wrap_query_past = match al.wrap_initialization {
                     QueryWrapMode::Disabled => None,
-                    QueryWrapMode::At(val) => Some(val),
+                    QueryWrapMode::PastIndex(val) => Some(val),
                     QueryWrapMode::End => {
                         let query_end = value
                             .query_length_hints
                             .get(&al.query_id)
                             .copied()
+                            .map(|v| v.saturating_sub(1))
                             .ok_or_else(|| {
                                 anyhow::anyhow!(
                                     "No length information provided for query {}, which is required for the provided circular alignment.",
@@ -803,7 +804,16 @@ impl TryFrom<AlignmentDataBuilder> for AlignmentData {
                     (q_start, q_end)
                 };
 
-                al.sequence.query_seq = target_sequence_index
+                if request_q_start >= request_q_end {
+                    return Err(anyhow::anyhow!(
+                        "Invalid query request range, query start for annotation is past the end of the consensus. Query: {}, start: {}, end: {}.",
+                        query_name_map.get(al.query_id),
+                        request_q_start,
+                        request_q_end
+                    ));
+                }
+
+                al.sequence.query_seq = query_seqeunce_index
                     .find(al.query_id, request_q_start, request_q_end)
                     .ok_or_else(|| {
                         anyhow::anyhow!(

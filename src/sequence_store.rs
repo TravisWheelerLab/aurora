@@ -80,8 +80,9 @@ impl SequenceStore {
 
         new_seq[start - new_start..=end - new_start].copy_from_slice(sequence);
 
+        // Before removing entries and copying them, check all overlapping parts match...
         for (other_start, other_end) in overlaps.iter() {
-            if let Some(seq) = entry.remove(other_start) {
+            if let Some(seq) = entry.get(other_start) {
                 if !check_sequence_segments_match(
                     sequence,
                     start,
@@ -92,6 +93,11 @@ impl SequenceStore {
                 ) {
                     return Err(SequenceMismatchError { sequence_id, start });
                 }
+            }
+        }
+
+        for (other_start, other_end) in overlaps.iter() {
+            if let Some(seq) = entry.remove(other_start) {
                 new_seq[other_start - new_start..=other_end - new_start].copy_from_slice(&seq);
             }
         }
