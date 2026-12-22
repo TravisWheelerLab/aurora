@@ -115,7 +115,7 @@ fn get_strings(simple_annotations: &[SimpleAnnotation], simplify: bool) -> [Stri
         get_mutli_option_string(
             simple_annotations,
             // Remove spaces as it breaks the format...
-            |v| v.query_name.replace(" ", "-"),
+            |v| v.query_name.replace("\t", " "),
             simplify,
         ),
         get_mutli_option_string(simple_annotations, |v| v.query_start, simplify),
