@@ -2,9 +2,9 @@ mod blastxml;
 mod bpaf;
 mod caf;
 mod fasta;
-mod ultra;
 
 use crate::alignment::AlignmentDataBuilder;
+use crate::substitution_matrix::SubstitutionMatrixCreator;
 use crate::{alignment::AlignmentData, substitution_matrix::SubstitutionMatrix};
 use anyhow::{self, Context};
 use std::fs::File;
@@ -88,9 +88,39 @@ fn validate_alignment_data(alignment_data: &AlignmentData) -> bool {
     true
 }
 
+const DEFAULT_FALLBACK_MATRIX: &'static [u8] = include_bytes!("../../fixtures/data/fallback.mat");
+
+fn parse_single_matrix(
+    data: impl Read,
+    creator: SubstitutionMatrixCreator,
+) -> anyhow::Result<SubstitutionMatrix> {
+    let mut mats = SubstitutionMatrix::parse(data, creator)?;
+
+    if mats.len() != 1 {
+        return Err(anyhow::anyhow!(
+            "Substitution matrix file can only contain 1 matrix, provided file has {} matricies.",
+            mats.len()
+        ));
+    }
+
+    Ok(mats.swap_remove(0))
+}
+
+#[allow(unused)]
+pub fn get_default_fallback_matrix(
+    rename_to: &str,
+    creator: SubstitutionMatrixCreator,
+) -> SubstitutionMatrix {
+    let mut mat = parse_single_matrix(DEFAULT_FALLBACK_MATRIX, creator)
+        .expect("Failed to parse default internal substitution matrix!");
+    mat.name = rename_to.to_string();
+    return mat;
+}
+
 pub fn load_alignments(
     inputs: &[impl AsRef<Path>],
     matrices: &impl AsRef<Path>,
+    fallback_matrix: &Option<impl AsRef<Path>>,
 ) -> anyhow::Result<AlignmentData> {
     let readers = inputs
         .iter()
@@ -105,13 +135,35 @@ pub fn load_alignments(
         })
         .collect::<anyhow::Result<Vec<BufReader<File>>>>()?;
 
-    let mut alignment_builder = AlignmentDataBuilder::new();
+    let fallback_matrix_parsed = fallback_matrix
+        .as_ref()
+        .map(|fallback_arg| {
+            let fallback_path = fallback_arg.as_ref();
 
-    for matrix in SubstitutionMatrix::parse(File::open(matrices.as_ref()).context(format!(
-        "failed to load substitution matricies file: '{}'",
-        matrices.as_ref().to_str().unwrap_or("?")
-    ))?)? {
-        alignment_builder.add_substitution_matrix(matrix);
+            if fallback_path.is_empty() {
+                parse_single_matrix(DEFAULT_FALLBACK_MATRIX, SubstitutionMatrixCreator::Internal)
+            } else {
+                // Although user provided, we mark it as internal...
+                parse_single_matrix(
+                    File::open(fallback_path)
+                        .context("failed to open fallback substitution matrix file.")?,
+                    SubstitutionMatrixCreator::Internal,
+                )
+                .context("failed to parse fallback substitution matrix file.")
+            }
+        })
+        .transpose()?;
+
+    let mut alignment_builder = AlignmentDataBuilder::new(fallback_matrix_parsed);
+
+    for matrix in SubstitutionMatrix::parse(
+        File::open(matrices.as_ref()).context(format!(
+            "failed to load substitution matricies file: '{}'",
+            matrices.as_ref().to_str().unwrap_or("?")
+        ))?,
+        SubstitutionMatrixCreator::User,
+    )? {
+        alignment_builder.add_substitution_matrix(matrix)?;
     }
 
     type FormatReturn = anyhow::Result<Vec<(BufReader<File>, FormatReader<BufReader<File>>)>>;

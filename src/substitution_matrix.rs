@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::io::{BufReader, Read};
 
 use anyhow::{anyhow, Context};
@@ -61,8 +62,16 @@ impl AlignmentScore for SimpleSubstitutionMatrix {
 
 const ALHPABET_SIZE: usize = NUCLEOTIDE_ALPHABET_UTF8.len();
 
+#[derive(Debug, Default, PartialEq, PartialOrd, Eq, Ord, Clone, Copy)]
+pub enum SubstitutionMatrixCreator {
+    Internal,
+    #[default]
+    User,
+}
+
 pub struct SubstitutionMatrix {
     pub name: String,
+    pub creator: SubstitutionMatrixCreator,
     pub gap_open_score: f64,
     pub gap_extend_score: f64,
     pub scores: [[f64; ALHPABET_SIZE]; ALHPABET_SIZE],
@@ -116,19 +125,21 @@ impl std::fmt::Debug for SubstitutionMatrix {
 
 impl Ord for SubstitutionMatrix {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.name.cmp(&other.name)
+        self.creator
+            .cmp(&other.creator)
+            .then_with(|| self.name.cmp(&other.name))
     }
 }
 
 impl PartialOrd for SubstitutionMatrix {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.name.cmp(&other.name))
+        Some(self.cmp(&other))
     }
 }
 
 impl PartialEq for SubstitutionMatrix {
     fn eq(&self, other: &Self) -> bool {
-        self.name.eq(&other.name)
+        matches!(self.cmp(other), Ordering::Equal)
     }
 }
 
@@ -180,6 +191,7 @@ impl SubstitutionMatrix {
         gap_extend: f64,
         target_background_frequencies: [f64; 4],
         original_scores: [[f64; ALHPABET_SIZE]; ALHPABET_SIZE],
+        creator: SubstitutionMatrixCreator,
     ) -> Self {
         let mut unscaled_scores = original_scores;
 
@@ -209,10 +221,14 @@ impl SubstitutionMatrix {
             gap_extend_score: gap_extend * lambda,
             scores: unscaled_scores,
             core_ratios,
+            creator,
         }
     }
 
-    pub fn parse<R: Read>(matrix_buf: R) -> anyhow::Result<Vec<SubstitutionMatrix>> {
+    pub fn parse<R: Read>(
+        matrix_buf: R,
+        creator: SubstitutionMatrixCreator,
+    ) -> anyhow::Result<Vec<SubstitutionMatrix>> {
         let mut matrices = vec![];
 
         let buf_reader = BufReader::new(matrix_buf);
@@ -347,6 +363,7 @@ impl SubstitutionMatrix {
                         gap_extend,
                         background_freqs_j,
                         scores,
+                        creator,
                     ));
                     scores_vec = vec![];
 
@@ -467,7 +484,8 @@ mod tests {
             [0.0220, 0.1331, 0.0368, 0.9131],
         ];
 
-        let matrix_vec = SubstitutionMatrix::parse(matrix_buf)?;
+        let matrix_vec =
+            SubstitutionMatrix::parse(matrix_buf, SubstitutionMatrixCreator::Internal)?;
         let matrix = matrix_vec.first().unwrap();
 
         matrix
@@ -512,7 +530,8 @@ mod tests {
             -30 -30 -30 -30 -30 -30 -30 -30 -30 -30 -30 -30"
             .as_bytes();
 
-        let matrix_vec = SubstitutionMatrix::parse(matrix_buf)?;
+        let matrix_vec =
+            SubstitutionMatrix::parse(matrix_buf, SubstitutionMatrixCreator::Internal)?;
         let matrix = matrix_vec.first().unwrap();
 
         let correct: [[f64; 12]; 12] = [
@@ -610,7 +629,8 @@ mod tests {
             -30 -30 -30 -30 -30 -30 -30 -30 -30 -30 -30 -30"
             .as_bytes();
 
-        let matrix_vec = SubstitutionMatrix::parse(matrix_buf)?;
+        let matrix_vec =
+            SubstitutionMatrix::parse(matrix_buf, SubstitutionMatrixCreator::Internal)?;
         let matrix = matrix_vec.first().unwrap();
 
         let ali: Vec<Alignment> = [

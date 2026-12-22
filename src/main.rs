@@ -77,13 +77,19 @@ static GLOBAL: Jemalloc = Jemalloc;
 #[command(name = "aurora", version, disable_version_flag = true)]
 #[command(about = "Aurora is a tool that performs biological sequence annotation adjudication.")]
 pub struct AuroraArgs {
-    /// The path to input files, including annotations and also sequences.
+    /// The path to input files, which includes annotation and sequence files.
     #[arg(required=true, short='i', long, num_args = 1.., value_name = "path")]
     input: Vec<String>,
 
     /// The path to substitution matrices
     #[arg(short = 'm', long, value_name = "path")]
     matrices: String,
+
+    /// Enable a fallback matrix to use when provided matrix for an annotation is missing from the matricies file.
+    /// Passing no argument will use aurora's internal default (simple.matrix), passing a path will use that
+    /// matrix as the default.
+    #[arg(short = 'f', long, value_name = "path", default_missing_value = "", num_args = 0..=1)]
+    fallback_matrix: Option<String>,
 
     /// Display currently installed version of aurora.
     #[arg(long, action = ArgAction::Version)]
@@ -349,7 +355,7 @@ fn main() -> Result<()> {
     let mut args = AuroraArgs::parse();
     let viz_args = &mut args.visualization_args;
 
-    let alignment_data = load_alignments(&args.input, &args.matrices)?;
+    let alignment_data = load_alignments(&args.input, &args.matrices, &args.fallback_matrix)?;
 
     let proximity_groups = ProximityGroup::from_alignment_data(
         &alignment_data,

@@ -12,7 +12,7 @@ use crate::alphabet::{
     GAP_OPEN_DIGITAL, G_DIGITAL, NUCLEOTIDE_TO_COMPLEMENT, T_DIGITAL,
 };
 use crate::sequence_store::{SequenceIndex, SequenceStore};
-use crate::substitution_matrix::SubstitutionMatrix;
+use crate::substitution_matrix::{SubstitutionMatrix, SubstitutionMatrixCreator};
 use crate::uleb::{Cigar, CigarSegment};
 use crate::util::{StrSliceExt, VecMap};
 
@@ -543,6 +543,7 @@ pub struct AlignmentInfo<'a> {
     pub query_name: &'a str,
     pub target_name: &'a str,
     pub matrix_name: &'a str,
+    pub matrix_creator: SubstitutionMatrixCreator,
     pub cigar: Cigar,
     pub target_start: usize,
     pub query_start: usize,
@@ -558,18 +559,31 @@ pub struct AlignmentDataBuilder {
     target_sequences: SequenceStore,
     query_sequences: SequenceStore,
     query_length_hints: HashMap<usize, usize>,
+    fallback_matrix_id: Option<usize>,
 }
 
 impl AlignmentDataBuilder {
-    pub fn new() -> Self {
+    pub fn new(fallback_matrix: Option<SubstitutionMatrix>) -> Self {
+        let mut substitution_matrices = VecMap::new();
+
+        let fallback_matrix_id = match fallback_matrix {
+            Some(mut mat) => {
+                mat.name = "".to_string();
+                mat.creator = SubstitutionMatrixCreator::Internal;
+                Some(substitution_matrices.insert(mat))
+            }
+            None => None,
+        };
+
         Self {
             target_groups: Vec::new(),
             target_name_map: VecMap::new(),
             query_name_map: vec!["skip".to_string()].into_iter().collect(),
-            substitution_matrices: VecMap::new(),
+            substitution_matrices,
             target_sequences: SequenceStore::new(),
             query_sequences: SequenceStore::new(),
             query_length_hints: HashMap::new(),
+            fallback_matrix_id,
         }
     }
 
@@ -646,8 +660,12 @@ impl AlignmentDataBuilder {
         Ok(())
     }
 
-    pub fn add_substitution_matrix(&mut self, matrix: SubstitutionMatrix) {
+    pub fn add_substitution_matrix(&mut self, matrix: SubstitutionMatrix) -> anyhow::Result<()> {
+        if matrix.name == "" {
+            return Err(anyhow::anyhow!("Provided substitution matrix has no name!"));
+        }
         self.substitution_matrices.insert(matrix);
+        Ok(())
     }
 
     pub fn add_alignment(&mut self, alignment_info: AlignmentInfo) -> anyhow::Result<()> {
@@ -667,7 +685,9 @@ impl AlignmentDataBuilder {
             .insert(alignment_info.query_name.to_string());
         let substitution_matrix_id = self
             .substitution_matrices
-            .key_by_name(alignment_info.matrix_name)
+            .key_by_name(alignment_info.matrix_name, alignment_info.matrix_creator)
+            // If we have a fallback, use it if this matrix is missing...
+            .or_else(|| self.fallback_matrix_id)
             .ok_or(anyhow::anyhow!(
                 "Could not find substitution matrix with name '{}'.",
                 alignment_info.matrix_name

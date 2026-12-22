@@ -6,7 +6,7 @@ use thiserror::Error;
 use crate::{
     alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE,
     balanced_tree::{AVLIndexSet, SetInsert},
-    substitution_matrix::SubstitutionMatrix,
+    substitution_matrix::{SubstitutionMatrix, SubstitutionMatrixCreator},
 };
 
 /// A simple Vec-based map that facilitates mapping
@@ -82,15 +82,19 @@ impl<T: std::cmp::Ord> VecMap<T> {
 }
 
 impl VecMap<SubstitutionMatrix> {
-    pub fn key_by_name(&self, name: &str) -> Option<usize> {
+    pub fn key_by_name(&self, name: &str, creator: SubstitutionMatrixCreator) -> Option<usize> {
         // This is valid because substitution matricies are only compared by name....
-        self.tree
-            .search(|idx| self.values[idx].name.as_str().cmp(name))
+        self.tree.search(|idx| {
+            let val = &self.values[idx];
+            val.creator
+                .cmp(&creator)
+                .then_with(|| val.name.as_str().cmp(name))
+        })
     }
 
     #[allow(dead_code)]
-    pub fn contains_by_name(&self, name: &str) -> bool {
-        self.key_by_name(name).is_some()
+    pub fn contains_by_name(&self, name: &str, creator: SubstitutionMatrixCreator) -> bool {
+        self.key_by_name(name, creator).is_some()
     }
 }
 

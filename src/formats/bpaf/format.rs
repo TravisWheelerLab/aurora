@@ -2,6 +2,7 @@ use super::data::BPAFError;
 use super::reader::BPAFReader;
 use crate::alignment::{AlignmentDataBuilder, AlignmentInfo, QueryWrapMode};
 use crate::formats::{AlignmentFormat, FormatCheck, FormatReader, SeekableReader};
+use crate::substitution_matrix::SubstitutionMatrixCreator;
 use anyhow::{anyhow, Ok};
 
 pub struct BPAFFormat {}
@@ -58,6 +59,7 @@ fn read_bpaf_v0<T: SeekableReader>(
             query_name: &query_names[record.query_id as usize],
             target_name: &target_names[record.target_id as usize],
             matrix_name: &matrix_names[record.matrix_id as usize],
+            matrix_creator: SubstitutionMatrixCreator::User,
             cigar: record.cigar,
             target_start: record.target_start as usize,
             query_start: record.query_start as usize,

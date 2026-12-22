@@ -7,6 +7,7 @@ use crate::alphabet::{
     PLUS_UTF8, UTF8_TO_DIGITAL_NUCLEOTIDE,
 };
 use crate::formats::{AlignmentFormat, FormatCheck, FormatReader, SeekableReader};
+use crate::substitution_matrix::SubstitutionMatrixCreator;
 use crate::util::read_non_empty_lines;
 use anyhow::{anyhow, Context};
 
@@ -144,6 +145,7 @@ pub fn read_caf<T: SeekableReader>(
             query_name: &query_name,
             target_name: &target_name,
             matrix_name: &substitution_matrix_name,
+            matrix_creator: SubstitutionMatrixCreator::User,
             cigar,
             target_start,
             query_start,

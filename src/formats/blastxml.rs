@@ -4,6 +4,7 @@ use crate::alignment::{
 };
 use crate::alphabet::UTF8_TO_DIGITAL_NUCLEOTIDE;
 use crate::formats::{AlignmentFormat, FormatCheck, FormatReader, SeekableReader};
+use crate::substitution_matrix::SubstitutionMatrixCreator;
 use anyhow::Ok;
 use quick_xml::de::from_reader;
 use serde::{Deserialize, Serialize};
@@ -188,6 +189,7 @@ fn read_blastxml<T: SeekableReader>(
                     query_name: &hit.query_name,
                     target_name: &iteration.target_name,
                     matrix_name: matrix_name,
+                    matrix_creator: SubstitutionMatrixCreator::User,
                     cigar,
                     target_start: hsp.target_start,
                     query_start: hsp.query_start,
