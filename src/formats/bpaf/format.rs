@@ -3,6 +3,7 @@ use super::reader::BPAFReader;
 use crate::alignment::{AlignmentDataBuilder, AlignmentInfo, QueryWrapMode};
 use crate::formats::{AlignmentFormat, FormatCheck, FormatReader, SeekableReader};
 use crate::substitution_matrix::SubstitutionMatrixCreator;
+use crate::util::utf8_to_digital_nucleotides;
 use anyhow::{anyhow, Ok};
 
 pub struct BPAFFormat {}
@@ -24,7 +25,7 @@ impl AlignmentFormat for BPAFFormat {
     }
 
     fn name() -> &'static str {
-        "BPAF"
+        "BPAF_v0"
     }
 }
 
@@ -79,7 +80,11 @@ fn read_bpaf_v0<T: SeekableReader>(
             let query_name = query_names
                 .get(seq.sequence_id)
                 .ok_or(error("Sequence id out of bounds!"))?;
-            alignment_builder.add_query_sequence(query_name, 1, &seq.sequence)?;
+            alignment_builder.add_query_sequence(
+                query_name,
+                1,
+                &utf8_to_digital_nucleotides(seq.sequence.iter().copied())?,
+            )?;
             alignment_builder.add_query_length_hint(query_name, seq.sequence.len())?;
         }
     }
@@ -91,7 +96,11 @@ fn read_bpaf_v0<T: SeekableReader>(
             let target_name = target_names
                 .get(seq.sequence_id)
                 .ok_or(error("Sequence id out of bounds!"))?;
-            alignment_builder.add_target_sequence(target_name, 1, &seq.sequence);
+            alignment_builder.add_target_sequence(
+                target_name,
+                1,
+                &utf8_to_digital_nucleotides(seq.sequence.iter().copied())?,
+            );
         }
     }
 

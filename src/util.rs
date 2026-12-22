@@ -111,21 +111,23 @@ impl<T: std::cmp::Ord + std::fmt::Debug> std::fmt::Debug for VecMap<T> {
 #[error("unknown byte: {0}")]
 pub struct InvalidByte(u8);
 
+pub fn utf8_to_digital_nucleotides(data: impl Iterator<Item = u8>) -> Result<Vec<u8>, InvalidByte> {
+    data.map(|byte| {
+        UTF8_TO_DIGITAL_NUCLEOTIDE
+            .get(&byte)
+            .copied()
+            .ok_or_else(|| InvalidByte(byte))
+    })
+    .collect()
+}
+
 pub trait StrSliceExt {
     fn try_to_digital_nucleotides(self) -> Result<Vec<u8>, InvalidByte>;
 }
 
 impl StrSliceExt for &str {
     fn try_to_digital_nucleotides(self) -> Result<Vec<u8>, InvalidByte> {
-        self.as_bytes()
-            .iter()
-            .map(|byte| {
-                UTF8_TO_DIGITAL_NUCLEOTIDE
-                    .get(byte)
-                    .copied()
-                    .ok_or_else(|| InvalidByte(*byte))
-            })
-            .collect()
+        utf8_to_digital_nucleotides(self.as_bytes().iter().copied())
     }
 }
 

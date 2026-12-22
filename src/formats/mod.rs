@@ -172,6 +172,7 @@ pub fn load_alignments(
         try_formats!(
             r,
             [
+                bpaf::BPAFV1Format,
                 bpaf::BPAFFormat,
                 caf::CAFFormat,
                 blastxml::BlastXMLFormat,

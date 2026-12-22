@@ -179,8 +179,8 @@ fn spec_empty_file() -> anyhow::Result<()> {
     assert_eq!(r.sort_order(), SortOrder::Unsorted);
     assert_eq!(r.record_count(), 0);
     assert_eq!(all_records(&mut r)?.len(), 0);
-    assert_eq!(r.read_target_sequences().count(), 0);
-    assert_eq!(r.read_query_sequences().count(), 0);
+    assert_eq!(r.read_full_target_entries().count(), 0);
+    assert_eq!(r.read_full_query_entries().count(), 0);
     Ok(())
 }
 
@@ -342,10 +342,14 @@ fn spec_tandem_repeat() -> anyhow::Result<()> {
         ]
     );
 
-    let seqs: Vec<StoredSequence> = r.read_query_sequences().collect::<Result<_, _>>()?;
+    let seqs: Vec<StoredSequence> = r.read_full_query_entries().collect::<Result<_, _>>()?;
     assert_eq!(
         seqs,
         [StoredSequence {
+            name: "(ACG)n".to_string(),
+            alphabet: Alphabet::Nucleotide,
+            circular: true,
+            sequence_length: Some(3),
             sequence_id: 0,
             stretches: vec![SequenceStretch {
                 start: 1,
@@ -353,7 +357,7 @@ fn spec_tandem_repeat() -> anyhow::Result<()> {
             }]
         }]
     );
-    assert_eq!(r.read_target_sequences().count(), 0);
+    assert_eq!(r.read_full_target_entries().count(), 1);
     Ok(())
 }
 
@@ -615,8 +619,8 @@ fn stored_letters() -> anyhow::Result<()> {
     };
     let mut r = open(file.build())?;
 
-    let targets: Vec<StoredSequence> = r.read_target_sequences().collect::<Result<_, _>>()?;
-    assert_eq!(targets.len(), 3);
+    let targets: Vec<StoredSequence> = r.read_full_target_entries().collect::<Result<_, _>>()?;
+    assert_eq!(targets.len(), 4);
     assert_eq!(targets[0].sequence_id, 0);
     assert_eq!(
         targets[0].stretches,
@@ -625,9 +629,9 @@ fn stored_letters() -> anyhow::Result<()> {
             sequence: chr1.clone()
         }]
     );
-    assert_eq!(targets[1].sequence_id, 2);
+    assert_eq!(targets[2].sequence_id, 2);
     assert_eq!(
-        targets[1].stretches,
+        targets[2].stretches,
         [
             SequenceStretch {
                 start: 3,
@@ -639,16 +643,16 @@ fn stored_letters() -> anyhow::Result<()> {
             }
         ]
     );
-    assert_eq!(targets[2].sequence_id, 3);
+    assert_eq!(targets[3].sequence_id, 3);
     assert_eq!(
-        targets[2].stretches,
+        targets[3].stretches,
         [SequenceStretch {
             start: 1,
             sequence: vec![]
         }]
     );
 
-    let queries: Vec<StoredSequence> = r.read_query_sequences().collect::<Result<_, _>>()?;
+    let queries: Vec<StoredSequence> = r.read_full_query_entries().collect::<Result<_, _>>()?;
     assert_eq!(queries[0].stretches[0].sequence, b"MKV*lw");
     assert_eq!(
         queries[1].stretches,
@@ -699,7 +703,7 @@ fn random_nucleotide_letters() -> anyhow::Result<()> {
         ..Default::default()
     };
     let mut r = open(file.build())?;
-    let decoded: Vec<StoredSequence> = r.read_target_sequences().collect::<Result<_, _>>()?;
+    let decoded: Vec<StoredSequence> = r.read_full_target_entries().collect::<Result<_, _>>()?;
     for (s, d) in seqs.iter().zip(&decoded) {
         assert_eq!(&d.stretches[0].sequence, s);
     }
@@ -1104,7 +1108,7 @@ fn invalid_letters() -> anyhow::Result<()> {
             ..Default::default()
         };
         let mut r = open(file.build())?;
-        r.read_target_sequences().collect()
+        r.read_full_target_entries().collect()
     };
     let nuc = |entry: Vec<u8>| TSeq::new("s", kind::NUC).letters(entry);
 

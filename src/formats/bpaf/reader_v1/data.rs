@@ -42,6 +42,7 @@ pub struct SequenceTableEntry {
 
 /// Record order claimed by the file (§8.3), in aurora naming.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(unused)]
 pub enum SortOrder {
     Unsorted,
     /// BPAF `sort = 1`: ordered by BPAF query index (aurora target), then start.
@@ -152,5 +153,6 @@ pub enum AlignmentAlphabets {
 pub struct BPAFRecordV1 {
     pub record: BPAFRecord,
     pub alphabets: AlignmentAlphabets,
+    #[allow(unused)]
     pub tags: Vec<RecordTag>,
 }

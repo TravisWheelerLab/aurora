@@ -8,11 +8,9 @@
 //! Like the version 0 reader, the public interface uses aurora naming: BPAF *queries* are aurora
 //! *targets* and BPAF *targets* are aurora *queries*.
 
-// Not yet wired into aurora's format detection.
-#![allow(dead_code)]
-
 mod bytes;
 mod data;
+pub mod format;
 mod letters;
 mod records;
 mod tail;
@@ -23,8 +21,8 @@ mod test_writer;
 mod tests;
 
 pub use data::*;
-#[allow(unused_imports)] // Re-exported for integration.
-pub use letters::{SequenceStretch, StoredSequence, StoredSequenceIterator};
+#[allow(unused_imports)]
+pub use letters::{SequenceStretch, StoredFullEntryIterator, StoredSequence};
 pub use records::RecordIterator;
 
 use super::data::{BPAFError, BPAFFooter, BPAFHeader};
@@ -39,13 +37,16 @@ const FOOTER_LEN: u64 = 13;
 
 pub struct BPAFReaderV1<R: SeekableReader> {
     reader: R,
+    #[allow(unused)]
     header: BPAFHeader,
+    #[allow(unused)]
     footer: BPAFFooter,
     /// Stream position of the start of the BPAF file; all file offsets are relative to it.
     file_offset: u64,
     /// Offset of the tail, relative to `file_offset`.
     tail_start: u64,
     /// End of the last block (or of the header), relative to `file_offset`.
+    #[allow(unused)]
     blocks_end: u64,
     tail: Tail,
 }
@@ -208,6 +209,7 @@ impl<R: SeekableReader> BPAFReaderV1<R> {
         })
     }
 
+    #[allow(unused)]
     pub fn header(&self) -> &BPAFHeader {
         &self.header
     }
@@ -217,24 +219,29 @@ impl<R: SeekableReader> BPAFReaderV1<R> {
         &self.tail.matrix_names
     }
 
+    #[cfg(test)]
     /// Aurora target sequences: the BPAF query table (§8.2), indexed by `BPAFRecord::target_id`.
-    pub fn target_entries(&self) -> &[SequenceTableEntry] {
+    fn target_entries(&self) -> &[SequenceTableEntry] {
         &self.tail.bpaf_queries
     }
 
+    #[cfg(test)]
     /// Aurora query sequences: the BPAF target table (§8.2), indexed by `BPAFRecord::query_id`.
-    pub fn query_entries(&self) -> &[SequenceTableEntry] {
+    fn query_entries(&self) -> &[SequenceTableEntry] {
         &self.tail.bpaf_targets
     }
 
+    #[allow(unused)]
     pub fn target_names(&self) -> impl Iterator<Item = &str> + '_ {
         self.tail.bpaf_queries.iter().map(|e| e.name.as_str())
     }
 
+    #[allow(unused)]
     pub fn query_names(&self) -> impl Iterator<Item = &str> + '_ {
         self.tail.bpaf_targets.iter().map(|e| e.name.as_str())
     }
 
+    #[allow(unused)]
     pub fn sort_order(&self) -> SortOrder {
         match self.tail.sort {
             RawSort::None => SortOrder::Unsorted,
@@ -243,29 +250,35 @@ impl<R: SeekableReader> BPAFReaderV1<R> {
         }
     }
 
+    #[cfg(test)]
     /// The block index (§8.3). Offsets are relative to the start of the BPAF file.
     pub fn block_index(&self) -> &[BlockIndexEntry] {
         &self.tail.blocks
     }
 
+    #[allow(unused)]
     /// Tag dictionary (§8.4), indexed by `RecordTag::tag_id`.
     pub fn tag_dictionary(&self) -> &[TagDefinition] {
         &self.tail.tags
     }
 
+    #[allow(unused)]
     pub fn origin(&self) -> &Origin {
         &self.tail.origin
     }
 
+    #[allow(unused)]
     pub fn metadata(&self) -> &[(String, String)] {
         &self.tail.metadata
     }
 
+    #[allow(unused)]
     /// Tail sections (§8.7). Version 1 defines none, so these are all unknown sections.
     pub fn sections(&self) -> &[Section] {
         &self.tail.sections
     }
 
+    #[allow(unused)]
     /// Total number of records, from the block index.
     pub fn record_count(&self) -> u64 {
         self.tail.blocks.iter().map(|b| b.n_records).sum()
@@ -283,6 +296,7 @@ impl<R: SeekableReader> BPAFReaderV1<R> {
         )
     }
 
+    #[allow(unused)]
     /// Stream the records of the blocks in `blocks` (block index positions), for example the
     /// blocks selected by a region lookup in a sorted file (§8.3).
     pub fn read_block_records(
@@ -304,18 +318,15 @@ impl<R: SeekableReader> BPAFReaderV1<R> {
         ))
     }
 
-    /// Stream the stored letters of aurora target sequences (the BPAF query table). Sequence ids
-    /// index [`Self::target_entries`].
-    pub fn read_target_sequences(&mut self) -> StoredSequenceIterator<'_, R> {
-        StoredSequenceIterator::new(&mut self.reader, &self.tail.bpaf_queries, self.file_offset)
+    pub fn read_full_target_entries(&mut self) -> StoredFullEntryIterator<'_, R> {
+        StoredFullEntryIterator::new(&mut self.reader, &self.tail.bpaf_queries, self.file_offset)
     }
 
-    /// Stream the stored letters of aurora query sequences (the BPAF target table). Sequence ids
-    /// index [`Self::query_entries`].
-    pub fn read_query_sequences(&mut self) -> StoredSequenceIterator<'_, R> {
-        StoredSequenceIterator::new(&mut self.reader, &self.tail.bpaf_targets, self.file_offset)
+    pub fn read_full_query_entries(&mut self) -> StoredFullEntryIterator<'_, R> {
+        StoredFullEntryIterator::new(&mut self.reader, &self.tail.bpaf_targets, self.file_offset)
     }
 
+    #[allow(unused)]
     pub fn into_inner(self) -> R {
         self.reader
     }

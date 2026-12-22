@@ -22,7 +22,11 @@ pub struct SequenceStretch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSequence {
     /// Index of the sequence in its table.
+    pub name: String,
+    pub alphabet: Alphabet,
     pub sequence_id: usize,
+    pub circular: bool,
+    pub sequence_length: Option<u64>,
     pub stretches: Vec<SequenceStretch>,
 }
 
@@ -212,7 +216,7 @@ pub(super) fn decode_entry(
 
 /// Streams the stored letters of one sequence table, one sequence at a time. Entries without
 /// letters are skipped. After an error the iterator ends.
-pub struct StoredSequenceIterator<'a, R: SeekableReader> {
+pub struct StoredFullEntryIterator<'a, R: SeekableReader> {
     reader: &'a mut R,
     entries: &'a [SequenceTableEntry],
     file_offset: u64,
@@ -220,7 +224,7 @@ pub struct StoredSequenceIterator<'a, R: SeekableReader> {
     done: bool,
 }
 
-impl<'a, R: SeekableReader> StoredSequenceIterator<'a, R> {
+impl<'a, R: SeekableReader> StoredFullEntryIterator<'a, R> {
     pub(super) fn new(
         reader: &'a mut R,
         entries: &'a [SequenceTableEntry],
@@ -237,36 +241,42 @@ impl<'a, R: SeekableReader> StoredSequenceIterator<'a, R> {
 
     fn read_entry(&mut self, idx: usize) -> Result<StoredSequence, BPAFError> {
         let entry = &self.entries[idx];
-        let loc = entry.letters.as_ref().unwrap();
+        let stretches = if let Some(loc) = entry.letters.as_ref() {
+            self.reader
+                .seek(SeekFrom::Start(self.file_offset + loc.offset))?;
+            let mut data = vec![0u8; usize::try_from(loc.byte_len)?];
+            self.reader.read_exact(&mut data)?;
+            decode_entry(entry, loc.partial, &data)
+                .map_err(|e| BPAFError::InvalidLetters(entry.name.clone(), e))?
+        } else {
+            Vec::new()
+        };
         // Bounds were checked against the letters area when the reader was opened.
-        self.reader
-            .seek(SeekFrom::Start(self.file_offset + loc.offset))?;
-        let mut data = vec![0u8; usize::try_from(loc.byte_len)?];
-        self.reader.read_exact(&mut data)?;
-        let stretches = decode_entry(entry, loc.partial, &data)
-            .map_err(|e| BPAFError::InvalidLetters(entry.name.clone(), e))?;
+
         Ok(StoredSequence {
+            name: entry.name.clone(),
+            alphabet: entry.alphabet,
+            circular: entry.circular,
             sequence_id: idx,
+            sequence_length: entry.length,
             stretches,
         })
     }
 }
 
-impl<R: SeekableReader> Iterator for StoredSequenceIterator<'_, R> {
+impl<R: SeekableReader> Iterator for StoredFullEntryIterator<'_, R> {
     type Item = Result<StoredSequence, BPAFError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.done {
             return None;
         }
-        while self.next < self.entries.len() {
+        if self.next < self.entries.len() {
             let idx = self.next;
             self.next += 1;
-            if self.entries[idx].letters.is_some() {
-                let res = self.read_entry(idx);
-                self.done = res.is_err();
-                return Some(res);
-            }
+            let res = self.read_entry(idx);
+            self.done = res.is_err();
+            return Some(res);
         }
         self.done = true;
         None
